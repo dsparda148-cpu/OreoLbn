@@ -9,7 +9,7 @@
 Requires NDK 29.0.13113456 and CMake 3.31.6. Initial native ABI arm64-v8a. CPU-first build disables OpenMP, llamafile and OpenSSL; KleidiAI is enabled only for arm64. No global -march flags. App minSdk unchanged.
 
 ## Runtime
-JNI wrapper around upstream C API. Uses model-provided chat templates when available; plain-text formatting is fallback only. CPU-only first backend; native model/context resources are released after each inference call.
+JNI wrapper around upstream C API. Uses model-provided chat templates when supported by the pinned llama.cpp formatter; unsupported custom/Jinja templates fall back to a plain system/user prompt. This fallback may reduce instruction-following quality and must be included in model acceptance testing. CPU-only first backend; native model/context resources are released after each inference call.
 
 GGUF import checks magic/version, computes SHA-256 and atomically copies the file into app-private storage. Header screening is not proof of supported architecture or valid weights. Explicit foreground smoke test loads the model and generates a readiness phrase. Large models can exhaust memory or cause Android to terminate the process; start small and quantized.
 

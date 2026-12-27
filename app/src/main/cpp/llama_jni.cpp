@@ -27,11 +27,12 @@ std::string utf8(JNIEnv*e,jstring v){const char*p=e->GetStringUTFChars(v,nullptr
 void put(llama_batch&b,int i,llama_token t,llama_pos p,bool logits){b.token[i]=t;b.pos[i]=p;b.n_seq_id[i]=1;b.seq_id[i][0]=0;b.logits[i]=logits?1:0;}
 std::string promptFor(Session*s,const std::string&sys,const std::string&usr){
  const char*t=llama_model_chat_template(s->model,nullptr);
- if(!t)return "System:\n"+sys+"\n\nUser:\n"+usr+"\n\nAssistant:\n";
+ const std::string plain="System:\n"+sys+"\n\nUser:\n"+usr+"\n\nAssistant:\n";
+ if(!t)return plain;
  llama_chat_message m[2]={{"system",sys.c_str()},{"user",usr.c_str()}};
  std::vector<char>b(std::max<size_t>(1024,(sys.size()+usr.size())*4+1024));
  int n=llama_chat_apply_template(t,m,2,true,b.data(),(int)b.size());
- if(n<0)throw std::runtime_error("Model chat template failed.");
+ if(n<0)return plain; // The C API supports a finite template set, not arbitrary Jinja templates.
  if((size_t)n>=b.size()){b.resize((size_t)n+1);n=llama_chat_apply_template(t,m,2,true,b.data(),(int)b.size());if(n<0||(size_t)n>=b.size())throw std::runtime_error("Chat template output overflow.");}
  return std::string(b.data(),(size_t)n);
 }
