@@ -49,8 +49,23 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Run unit tests and assemble APK
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+      - name: Run unit tests, Android lint and assemble APK
+        run: gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK identity and local-only permission boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          test -s "$apk"
+          "$aapt" dump badging "$apk" | grep -F "package: name='com.lbnstudio.app' versionCode='23' versionName='2.5.0'"
+          permissions=$("$aapt" dump permissions "$apk")
+          if grep -q 'android.permission.INTERNET' <<< "$permissions"; then
+            echo 'Unexpected INTERNET permission found in the APK.' >&2
+            exit 1
+          fi
+          echo 'APK identity verified; INTERNET permission is absent.'
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
