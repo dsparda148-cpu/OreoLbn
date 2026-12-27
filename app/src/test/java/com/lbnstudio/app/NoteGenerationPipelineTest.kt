@@ -30,4 +30,33 @@ class NoteGenerationPipelineTest {
     @Test fun emptyStructureProducesNoBatches() {
         assertTrue(NoteGenerationPipeline.createBatches(emptyList()).isEmpty())
     }
+    @Test fun assemblyIncludesKeyPointsActiveRecallAndUncertaintySection() {
+        val output = NoteBatchOutput(
+            sections = listOf(GeneratedNoteSection("Constitutional development", "The doctrine evolved through cases.", listOf(1))),
+            coveredBlockIds = setOf(1),
+            keyPoints = listOf("The doctrine evolved incrementally."),
+            activeRecall = listOf(ActiveRecallItem("How did the doctrine evolve?", "Through successive cases.")),
+            uncertainties = listOf("The lecturer's date needs checking.")
+        )
+        val draft = NoteGenerationPipeline.assemble(listOf(output), setOf(1))
+        assertTrue(draft.markdown.contains("## Key Points"))
+        assertTrue(draft.markdown.contains("## Active Recall"))
+        assertTrue(draft.markdown.contains("## Claims or passages requiring review"))
+        assertTrue(draft.markdown.contains("Constitutional development"))
+    }
+
+    @Test fun assemblyRejectsIncompleteCoverage() {
+        val output = NoteBatchOutput(
+            sections = listOf(GeneratedNoteSection("Topic", "Details.", listOf(1))),
+            coveredBlockIds = setOf(1),
+            keyPoints = listOf("Point."),
+            activeRecall = listOf(ActiveRecallItem("Question?", "Answer.")),
+            uncertainties = emptyList()
+        )
+        try {
+            NoteGenerationPipeline.assemble(listOf(output), setOf(1, 2))
+            throw AssertionError("Expected incomplete source coverage to be rejected.")
+        } catch (_: IllegalArgumentException) { }
+    }
+
 }

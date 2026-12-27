@@ -25,7 +25,7 @@ Private, local-first Android application for comprehensive Lecture-Based Notes (
 - Transcript-grounded local note generation through LiteRT-LM, with bounded source batches and durable per-batch output checkpoints.
 - Strict JSON response validation rejects missing/unknown source IDs and sections that fail to map every source block.
 - Generated notes include detailed sections, Key Points, Active Recall Q&A, and flagged uncertainties; SQLite coverage records map every source block to a note section.
-- Unit tests cover overlap de-duplication and structure ordering, source mapping, block splitting and invalid timing.
+- Unit tests cover overlap de-duplication, source mapping, block ordering/splitting, invalid timing, notes batch preservation, required output sections and incomplete-coverage rejection.
 
 ## Transcript structure and notes foundation
 The structure pass is deterministic and conservative. It groups existing transcript sentences into bounded blocks (up to four sentences or approximately 1,200 characters), retains each block's originating audio-part/chunk reference and source time window, and records invalid timing as a flag rather than correcting it. It does not invent topic headings, paraphrase the lecturer, or generate notes. Original chunk transcripts remain unchanged.
