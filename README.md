@@ -2,6 +2,10 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
+## Current foundation — 1.6.0
+
+Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
+
 ## Current foundation — 1.5.0
 - Ordered lecture sessions and private audio intake.
 - Durable audio chunk preparation with per-chunk checkpoints.
@@ -26,6 +30,13 @@ Private, local-first Android application for comprehensive Lecture-Based Notes (
 - Strict JSON response validation rejects missing/unknown source IDs and sections that fail to map every source block.
 - Generated notes include detailed sections, Key Points, Active Recall Q&A, and flagged uncertainties; SQLite coverage records map every source block to a note section.
 - Unit tests cover overlap de-duplication, source mapping, block ordering/splitting, invalid timing, notes batch preservation, required output sections and incomplete-coverage rejection.
+
+## Editable notes and DOCX export — 1.6.0
+- Adds a local section-by-section review editor for generated notes; headings and Markdown content can be corrected without rebuilding the transcript.
+- Saves corrections transactionally in SQLite and reconstructs the complete Markdown document from ordered note sections.
+- Any correction invalidates prior semantic omission audit batches and reports, ensuring an old audit is never presented as validation of edited content. Rerun the audit after editing.
+- Adds a dependency-free OOXML DOCX writer using Android/JVM ZIP support; exports locally through the Android document picker with headings, paragraphs, lists and quote styling.
+- DOCX generation is source-only at this milestone and still requires validation in Word-compatible readers on-device.
 
 ## Semantic omission audit — 1.5.0
 - Adds a user-triggered, fully local second-pass comparison between every transcript structure block and the note-section text linked to that block.
@@ -80,4 +91,4 @@ Whisper tiny is an initial engine baseline, not a quality guarantee for every la
 - Hosted CI workflows must not be triggered without explicit approval.
 
 ## Build and validation
-Open in Android Studio and allow Gradle sync. sherpa-onnx resolves from JitPack. Android Gradle Plugin 8.10.0 and Kotlin 2.2.10 are configured; Gradle 8.11.1 or newer is required. The 1.5.0 source milestone has not yet been compiled or device-tested. Unit tests are included but have not yet been run. Validate dependency resolution, LiteRT-LM model loading and generation, JSON response compatibility, Whisper translation quality, token timestamp availability, codec coverage, foreground execution, memory use, interruption recovery and model replacement on-device before relying on it.
+Open in Android Studio and allow Gradle sync. sherpa-onnx resolves from JitPack. Android Gradle Plugin 8.10.0 and Kotlin 2.2.10 are configured; Gradle 8.11.1 or newer is required. The 1.6.0 source milestone has not yet been compiled or device-tested. Unit tests are included but have not yet been run. Validate dependency resolution, LiteRT-LM model loading and generation, JSON response compatibility, Whisper translation quality, token timestamp availability, codec coverage, foreground execution, memory use, interruption recovery and model replacement on-device before relying on it.

@@ -11,6 +11,13 @@
 <section class="panel" id="structurePanel" hidden><h2>Transcript structure</h2><p class="muted">Source-mapped blocks. This pass does not rewrite or summarize the transcript.</p><button class="secondary" onclick="document.getElementById('structurePanel').hidden=true">Close structure</button><pre id="structureText" style="white-space:pre-wrap;overflow-wrap:anywhere;color:#eee;line-height:1.55;font: .9rem/1.6 ui-monospace,monospace"></pre></section>
 <section class="panel" id="auditPanel" hidden><h2>Semantic Omission Audit</h2><button class="secondary" onclick="document.getElementById('auditPanel').hidden=true">Close audit</button><pre id="auditText" style="white-space:pre-wrap;overflow-wrap:anywhere;color:#eee;line-height:1.6;font: .92rem/1.6 system-ui,sans-serif"></pre></section>
 <section class="panel" id="notesPanel" hidden><h2>Complete Lecture Notes</h2><button class="secondary" onclick="document.getElementById('notesPanel').hidden=true">Close notes</button><pre id="notesText" style="white-space:pre-wrap;overflow-wrap:anywhere;color:#eee;line-height:1.6;font: .92rem/1.6 system-ui,sans-serif"></pre></section>
+<section class="panel" id="noteEditorPanel" hidden><h2>Review and correct a note section</h2>
+<label for="noteSectionSelect">Section</label><select id="noteSectionSelect" onchange="selectNoteSection()"></select>
+<label for="noteSectionHeading">Heading</label><input id="noteSectionHeading" maxlength="180" style="width:100%;margin:8px 0;padding:12px;border-radius:10px;background:#16151c;color:#f2ede4;border:1px solid #444">
+<label for="noteSectionContent">Section content (Markdown)</label><textarea id="noteSectionContent" rows="14" style="width:100%;margin:8px 0;padding:12px;border-radius:10px;background:#16151c;color:#f2ede4;border:1px solid #444;line-height:1.5"></textarea>
+<p class="muted">Edits are saved locally. Saving invalidates the previous semantic omission audit so it cannot be mistaken for a review of the corrected content.</p>
+<button onclick="saveNoteSection()">Save section</button><button class="secondary" onclick="document.getElementById('noteEditorPanel').hidden=true">Close editor</button>
+</section>
 <section class="panel"><h2>Your lecture sessions</h2><button class="secondary" onclick="window.LBN&&window.LBN.refresh()">Refresh sessions</button><div id="sessions" class="empty">Loading local sessions…</div></section>
 <section class="panel"><h2>Processing architecture</h2><p class="muted">Audio chunks are extracted locally, decoded to 16 kHz mono PCM and transcribed with the imported multilingual Whisper tiny model using English translation mode. Transcripts are checkpointed after each chunk. Fine-grained word alignment, overlap de-duplication is applied to the derived structure; source-mapped transcript blocks can now be built locally. AI notes are generated locally by the imported LiteRT-LM model in source-mapped batches, with per-batch checkpoints and strict source-coverage validation. No cloud processing is used.</p></section>
 <script>
@@ -30,7 +37,7 @@ function renderSessions(raw){
   else if(s.jobState==='AUDIO_READY') actions='<span class="tag">Audio prepared · '+s.plannedChunks+' chunks</span><button onclick="transcribe('+s.id+')">Transcribe offline</button>';
   else if(s.jobState==='TRANSCRIPTION_READY') actions='<span class="tag">Transcript ready</span><button onclick="viewTranscript('+s.id+')">View transcript</button><button class="secondary" onclick="exportTranscript('+s.id+')">Export transcript</button><button class="secondary" onclick="structure('+s.id+')">Build structure</button>';
   else if(s.jobState==='STRUCTURE_READY') actions='<span class="tag">Structure ready</span><button onclick="viewTranscript('+s.id+')">View transcript</button><button class="secondary" onclick="viewStructure('+s.id+')">View structure</button><button onclick="generateNotes('+s.id+')">Generate detailed notes</button><button class="secondary" onclick="structure('+s.id+')">Rebuild structure</button>';
-  else if(s.jobState==='NOTES_READY') actions='<span class="tag">Notes ready</span><button onclick="viewNotes('+s.id+')">View notes</button><button onclick="auditNotes('+s.id+')">Run omission audit</button><button class="secondary" onclick="viewSemanticAudit('+s.id+')">View audit</button><button class="secondary" onclick="exportSemanticAudit('+s.id+')">Export audit</button><button onclick="exportNotes('+s.id+',0)">Export Markdown</button><button onclick="exportNotes('+s.id+',1)">Export PDF</button><button class="secondary" onclick="exportCoverageAudit('+s.id+')">Coverage audit</button><button class="secondary" onclick="exportTranscript('+s.id+')">Export transcript</button><button class="secondary" onclick="generateNotes('+s.id+')">Regenerate notes</button>';
+  else if(s.jobState==='NOTES_READY') actions='<span class="tag">Notes ready</span><button onclick="viewNotes('+s.id+')">View notes</button><button onclick="editNotes('+s.id+')">Review / correct notes</button><button onclick="auditNotes('+s.id+')">Run omission audit</button><button class="secondary" onclick="viewSemanticAudit('+s.id+')">View audit</button><button class="secondary" onclick="exportSemanticAudit('+s.id+')">Export audit</button><button onclick="exportNotes('+s.id+',0)">Export Markdown</button><button onclick="exportNotes('+s.id+',1)">Export PDF</button><button class="secondary" onclick="exportNotes('+s.id+',2)">Export DOCX</button><button class="secondary" onclick="exportCoverageAudit('+s.id+')">Coverage audit</button><button class="secondary" onclick="exportTranscript('+s.id+')">Export transcript</button><button class="secondary" onclick="generateNotes('+s.id+')">Regenerate notes</button>';
   else if(s.jobState==='NOTES_AUDITING') actions='<span class="tag">Comparing transcript against notes locally…</span>';
   else if(s.jobState==='NOTES_AUDIT_FAILED' || s.jobState==='NOTES_AUDIT_PAUSED') actions='<span class="tag">Omission audit '+s.jobState.toLowerCase()+'</span><button onclick="auditNotes('+s.id+')">Retry audit</button><button class="secondary" onclick="viewSemanticAudit('+s.id+')">View last report</button>';
   else if(s.jobState==='NOTES_GENERATING') actions='<span class="tag">Generating notes locally…</span>';
@@ -55,11 +62,31 @@ function structure(id){window.LBN&&window.LBN.structureTranscript(id)}
 function viewStructure(id){window.LBN&&window.LBN.viewStructure(id)}
 function generateNotes(id){window.LBN&&window.LBN.generateNotes(id)}
 function viewNotes(id){window.LBN&&window.LBN.viewNotes(id)}
+let noteEditorSessionId=null,noteEditorSections=[];
+function editNotes(id){window.LBN&&window.LBN.editNotes(id)}
+function renderNoteEditor(raw,id){
+ noteEditorSessionId=id;noteEditorSections=JSON.parse(raw||'[]');
+ const select=document.getElementById('noteSectionSelect');
+ select.innerHTML=noteEditorSections.map((s,i)=>'<option value="'+i+'">'+esc(s.heading)+'</option>').join('');
+ document.getElementById('noteEditorPanel').hidden=false;selectNoteSection();
+ document.getElementById('noteEditorPanel').scrollIntoView({behavior:'smooth'});
+}
+function selectNoteSection(){
+ const i=Number(document.getElementById('noteSectionSelect').value),s=noteEditorSections[i];if(!s)return;
+ document.getElementById('noteSectionHeading').value=s.heading;
+ document.getElementById('noteSectionContent').value=s.content;
+}
+function saveNoteSection(){
+ const i=Number(document.getElementById('noteSectionSelect').value),s=noteEditorSections[i];if(!s||noteEditorSessionId===null)return;
+ const heading=document.getElementById('noteSectionHeading').value,content=document.getElementById('noteSectionContent').value;
+ if(!heading.trim()){showNotice('A section heading is required.');return}
+ window.LBN&&window.LBN.saveNoteSection(noteEditorSessionId,s.ordinal,heading,content);
+}
 function auditNotes(id){window.LBN&&window.LBN.auditNotes(id)}
 function viewSemanticAudit(id){window.LBN&&window.LBN.viewSemanticAudit(id)}
 function exportSemanticAudit(id){window.LBN&&window.LBN.exportSemanticAudit(id)}
 function renderAudit(value){document.getElementById('auditText').textContent=value||'No audit report is available.';document.getElementById('auditPanel').hidden=false;document.getElementById('auditPanel').scrollIntoView({behavior:'smooth'})}
-function exportNotes(id,format){window.LBN&&window.LBN.exportNotes(id,format===1?'pdf':'md')}
+function exportNotes(id,format){window.LBN&&window.LBN.exportNotes(id,format===1?'pdf':format===2?'docx':'md')}
 function exportTranscript(id){window.LBN&&window.LBN.exportTranscript(id)}
 function exportCoverageAudit(id){window.LBN&&window.LBN.exportCoverageAudit(id)}
 function renderNotes(value){document.getElementById("notesText").textContent=value||"No notes are available.";document.getElementById("notesPanel").hidden=false;document.getElementById("notesPanel").scrollIntoView({behavior:"smooth"})}

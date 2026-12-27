@@ -278,6 +278,33 @@ class MainActivity : Activity() {
             }
         }
 
+        @JavascriptInterface fun editNotes(id: Long) {
+            io.execute {
+                val sections = db.noteSectionsJson(id)
+                runOnUiThread {
+                    if (sections == null) notice("No editable note sections are available.")
+                    else web.evaluateJavascript("window.renderNoteEditor && window.renderNoteEditor(" + JSONObject.quote(sections) + "," + id + ")", null)
+                }
+            }
+        }
+
+        @JavascriptInterface fun saveNoteSection(id: Long, ordinal: Int, heading: String, content: String) {
+            io.execute {
+                try {
+                    val saved = db.updateNoteSection(id, ordinal, heading, content)
+                    val markdown = db.notesMarkdown(id)
+                    runOnUiThread {
+                        if (saved) {
+                            notice("Section saved. The previous semantic audit was invalidated; rerun it after your review.")
+                            if (markdown != null) web.evaluateJavascript("window.renderNotes && window.renderNotes(" + JSONObject.quote(markdown) + ")", null)
+                            editNotes(id)
+                            refreshSessions()
+                        } else notice("That note section could not be found.")
+                    }
+                } catch (error: Exception) { runOnUiThread { notice(error.message ?: "Could not save the note section.") } }
+            }
+        }
+
         @JavascriptInterface fun exportNotes(id: Long, format: String) {
             io.execute {
                 val markdown = db.notesMarkdown(id)
@@ -288,10 +315,11 @@ class MainActivity : Activity() {
                 val session = db.sessions().firstOrNull { it.id == id }
                 val base = safeExportName(session?.title ?: "Lecture")
                 val isPdf = format.equals("pdf", true)
-                val bytes = if (isPdf) LbnPdfExporter.render(session?.title ?: "Lecture Notes", markdown)
-                    else markdown.toByteArray(Charsets.UTF_8)
-                launchExport(bytes, if (isPdf) "application/pdf" else "text/markdown",
-                    base + if (isPdf) ".pdf" else ".md")
+                val isDocx = format.equals("docx", true)
+                val title = session?.title ?: "Lecture Notes"
+                val bytes = when { isPdf -> LbnPdfExporter.render(title, markdown); isDocx -> LbnDocxExporter.render(title, markdown); else -> markdown.toByteArray(Charsets.UTF_8) }
+                val mime = when { isPdf -> "application/pdf"; isDocx -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"; else -> "text/markdown" }
+                launchExport(bytes, mime, base + when { isPdf -> ".pdf"; isDocx -> ".docx"; else -> ".md" })
             }
         }
 

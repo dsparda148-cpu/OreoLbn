@@ -540,6 +540,53 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         ).use { if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null }
 
 
+    fun noteSectionsJson(sessionId: Long): String? =
+        readableDatabase.rawQuery(
+            "SELECT ns.ordinal,ns.heading,ns.content FROM note_sections ns JOIN notes_documents nd ON nd.id=ns.document_id WHERE nd.session_id=? AND nd.state='NOTES_READY' ORDER BY ns.ordinal",
+            arrayOf(sessionId.toString())
+        ).use { c ->
+            if (!c.moveToFirst()) return@use null
+            val rows = org.json.JSONArray()
+            do { rows.put(org.json.JSONObject().put("ordinal", c.getInt(0)).put("heading", c.getString(1)).put("content", c.getString(2))) } while (c.moveToNext())
+            rows.toString()
+        }
+
+    fun updateNoteSection(sessionId: Long, ordinal: Int, heading: String, content: String): Boolean {
+        val cleanHeading = heading.trim().take(180)
+        require(cleanHeading.isNotBlank()) { "A section heading is required." }
+        require(content.length <= 200_000) { "Section text is too large to save in one edit." }
+        val database = writableDatabase
+        database.beginTransaction()
+        try {
+            val documentId = database.rawQuery(
+                "SELECT id FROM notes_documents WHERE session_id=? AND state='NOTES_READY'",
+                arrayOf(sessionId.toString())
+            ).use { if (it.moveToFirst()) it.getLong(0) else null } ?: return false
+            val values = ContentValues().apply { put("heading", cleanHeading); put("content", content) }
+            if (database.update("note_sections", values, "document_id=? AND ordinal=?",
+                    arrayOf(documentId.toString(), ordinal.toString())) != 1) return false
+            val markdown = database.rawQuery(
+                "SELECT heading,content FROM note_sections WHERE document_id=? ORDER BY ordinal",
+                arrayOf(documentId.toString())
+            ).use { c ->
+                buildString {
+                    appendLine("# Complete Lecture Notes")
+                    appendLine()
+                    while (c.moveToNext()) {
+                        appendLine("## " + c.getString(0)); appendLine()
+                        appendLine(c.getString(1)); appendLine()
+                    }
+                }.trim()
+            }
+            val document = ContentValues().apply { put("content_markdown", markdown); put("updated_at", System.currentTimeMillis()) }
+            database.update("notes_documents", document, "id=?", arrayOf(documentId.toString()))
+            database.delete("note_audit_batches", "document_id=?", arrayOf(documentId.toString()))
+            database.delete("verification_records", "document_id=? AND scope='SEMANTIC_OMISSION'", arrayOf(documentId.toString()))
+            database.setTransactionSuccessful()
+            return true
+        } finally { database.endTransaction() }
+    }
+
     /** Deterministic mapping audit. It checks database links, not semantic completeness. */
     fun coverageAuditMarkdown(sessionId: Long): String {
         val rows = readableDatabase.rawQuery(
