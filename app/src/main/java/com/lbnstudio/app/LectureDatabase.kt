@@ -442,6 +442,18 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         )
     }
 
+    fun failAllNoteBatches(sessionId: Long, error: String?) {
+        val values = ContentValues().apply {
+            put("state", "FAILED"); put("output_json", null as String?)
+            put("error", error?.take(500)); put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.update(
+            "note_generation_batches", values,
+            "document_id=(SELECT id FROM notes_documents WHERE session_id=?)",
+            arrayOf(sessionId.toString())
+        )
+    }
+
     fun updateNotesDocumentState(sessionId: Long, state: String) {
         val values = ContentValues().apply { put("state", state); put("updated_at", System.currentTimeMillis()) }
         writableDatabase.update("notes_documents", values, "session_id=?", arrayOf(sessionId.toString()))

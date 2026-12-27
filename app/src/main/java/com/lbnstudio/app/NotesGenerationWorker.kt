@@ -20,6 +20,7 @@ class NotesGenerationWorker(appContext: Context, params: WorkerParameters) :
         if (sessionId <= 0L) return Result.failure()
         val database = LectureDatabase(applicationContext)
         var activeBatch = -1
+        var generationStarted = false
         return try {
             val modelFiles = NotesModelFiles(applicationContext)
             check(modelFiles.isReady()) { "Import an offline notes model first." }
@@ -38,6 +39,7 @@ class NotesGenerationWorker(appContext: Context, params: WorkerParameters) :
                 applicationContext, modelFiles.modelFile, prompts,
                 onStarted = { index ->
                     activeBatch = index
+                    generationStarted = true
                     database.markNoteBatchRunning(sessionId, index)
                     setForeground(foregroundInfo("Generating notes · batch ${index + 1} of ${batches.size}"))
                     if (isStopped) throw CancellationException("Notes generation was stopped.")
@@ -68,6 +70,7 @@ class NotesGenerationWorker(appContext: Context, params: WorkerParameters) :
             Result.retry()
         } catch (error: Exception) {
             if (activeBatch >= 0) database.failNoteBatch(sessionId, activeBatch, error.message)
+            else if (generationStarted) database.failAllNoteBatches(sessionId, error.message)
             database.updateNotesDocumentState(sessionId, "NOTES_FAILED")
             database.updateJobState(sessionId, "NOTES_FAILED", error.message)
             Result.failure(androidx.work.Data.Builder().putString("error", error.message).build())
