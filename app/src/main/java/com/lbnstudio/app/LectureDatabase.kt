@@ -628,7 +628,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         }
     }
 
-    fun prepareNoteAudit(sessionId: Long, batches: List<NoteAuditBatch>) {
+    fun prepareNoteAudit(sessionId: Long, batches: List<NoteAuditBatch>, forceFresh: Boolean = false) {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -641,12 +641,8 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 "SELECT batch_index,source_block_ids_json FROM note_audit_batches WHERE document_id=? ORDER BY batch_index",
                 arrayOf(documentId.toString())
             ).use { c -> buildList { while (c.moveToNext()) add(c.getInt(0) to c.getString(1)) } }
-            val priorSuccessfulAudit = db.rawQuery(
-                "SELECT 1 FROM verification_records WHERE document_id=? AND scope='SEMANTIC_OMISSION' LIMIT 1",
-                arrayOf(documentId.toString())
-            ).use { it.moveToFirst() }
             val expected = batches.map { it.index to org.json.JSONArray(it.sourceBlockIds).toString() }
-            if (existing != expected || priorSuccessfulAudit) {
+            if (existing != expected || forceFresh) {
                 db.delete("note_audit_batches", "document_id=?", arrayOf(documentId.toString()))
                 batches.forEach { batch ->
                     val values = ContentValues().apply {

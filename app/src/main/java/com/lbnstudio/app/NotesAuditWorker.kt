@@ -27,7 +27,8 @@ class NotesAuditWorker(appContext: Context, params: WorkerParameters) :
             check(blocks.isNotEmpty()) { "No transcript blocks are available for audit." }
             val batches = NoteAuditPipeline.createBatches(blocks)
             check(batches.isNotEmpty()) { "No semantic audit batches could be created." }
-            database.prepareNoteAudit(sessionId, batches)
+            val previousState = database.jobState(sessionId)
+            database.prepareNoteAudit(sessionId, batches, forceFresh = previousState == "NOTES_READY")
             database.updateJobState(sessionId, "NOTES_AUDITING")
             setForeground(foregroundInfo("Preparing independent omission audit"))
             val records = database.noteAuditBatches(sessionId).associateBy { it.index }
