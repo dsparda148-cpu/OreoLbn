@@ -2,26 +2,24 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Milestone 0.4.0 — Audio intake hardening
-- Native lecture session creation and listing.
-- SQLite-backed session and audio-part metadata, including duration.
-- Android document picker supports multiple audio files.
-- Selected audio is copied into private app storage, grouped by lecture.
-- Import order is recorded for each session.
-- Audio files are checked for readable media duration before being accepted.
-- Failed or invalid imports clean up partial files and report per-file errors.
-- Sessions cannot be marked ready until at least one valid audio part is present.
-- SQLite foreign-key enforcement and a versioned schema migration are enabled.
+## Current foundation — 0.5.0
+- Native lecture sessions with ordered, private audio intake.
+- Audio metadata validation and duration tracking.
+- Versioned SQLite schema with foreign-key enforcement.
+- Durable processing-job records and ordered audio chunk manifests.
+- Ten-minute chunk windows with fifteen-second overlap metadata.
+- WorkManager-backed local preparation task with unique-work protection.
+- Session UI displays processing-plan state and planned chunk count.
 
-## Principles
-- Local-first processing; no cloud transcription or AI fallback.
-- Preserve lecturer explanations, examples and qualifications.
-- Personal-use application; no public service.
-- No automatic cloud backup or memory synchronisation.
-- Do not trigger hosted CI workflows without explicit approval.
+## Processing boundary
+The preparation worker currently creates a persistent chunk manifest only. It does **not** split or transcode audio, run speech recognition, or generate notes. Those capabilities will be added as separate local-only engine stages and validated before being presented as complete.
 
-## Build
-Open in Android Studio and allow Gradle sync. Android Gradle Plugin 8.7.3 and Kotlin 2.0.21 are configured. This milestone has not yet been compiled or tested on a device.
+## Privacy and permissions
+- No Internet permission is declared by the Android app.
+- No cloud transcription, AI fallback, telemetry, or automatic cloud backup.
+- Audio remains in app-private internal storage.
+- User-selected document URIs are read through Android's document picker.
+- Hosted CI workflows must not be triggered without explicit approval.
 
-## Privacy
-Audio is copied to the app's private internal files directory. No broad shared-storage permission or upload is used. Automatic source-audio deletion after successful transcription is not implemented yet.
+## Build and validation
+Open in Android Studio and allow Gradle sync. Android Gradle Plugin 8.7.3 and Kotlin 2.0.21 are configured. This source milestone has not yet been compiled or device-tested.

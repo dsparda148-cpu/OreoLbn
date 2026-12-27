@@ -2,13 +2,16 @@ package com.lbnstudio.app
 
 import android.app.Activity
 import android.content.Intent
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -36,6 +39,11 @@ class MainActivity : Activity() {
         }
         setContentView(web)
         web.loadUrl("file:///android_asset/index.html")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::web.isInitialized) refreshSessions()
     }
 
     inner class Bridge {
@@ -80,6 +88,27 @@ class MainActivity : Activity() {
             }
         }
 
+        @JavascriptInterface fun prepareTranscription(id: Long) {
+            if (importingSession == id || targetSession == id) {
+                runOnUiThread { notice("Wait until audio import has finished.") }
+                return
+            }
+            if (db.status(id) != "READY") {
+                runOnUiThread { notice("Finish audio intake first.") }
+                return
+            }
+            val request = OneTimeWorkRequestBuilder<PrepareTranscriptionWorker>()
+                .setInputData(Data.Builder().putLong(PrepareTranscriptionWorker.KEY_SESSION_ID, id).build())
+                .build()
+            WorkManager.getInstance(this@MainActivity).enqueueUniqueWork(
+                "lbn-prepare-session-" + id, ExistingWorkPolicy.KEEP, request
+            )
+            runOnUiThread {
+                notice("Local transcription plan queued. Refresh the session list shortly.")
+                refreshSessions()
+            }
+        }
+
         @JavascriptInterface fun refresh() = refreshSessions()
     }
 
@@ -117,12 +146,10 @@ class MainActivity : Activity() {
                         outputFile.length()
                     } ?: 0L
                     require(size > 0L) { "Empty or unreadable file" }
-
-                    val retriever = MediaMetadataRetriever()
+                    val retriever = android.media.MediaMetadataRetriever()
                     val durationMs = try {
                         retriever.setDataSource(outputFile.absolutePath)
-                        val raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                        raw?.toLongOrNull() ?: 0L
+                        retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                     } finally {
                         retriever.release()
                     }
@@ -150,6 +177,7 @@ class MainActivity : Activity() {
             db.sessions().forEach { s -> data.put(JSONObject().apply {
                 put("id", s.id); put("title", s.title); put("status", s.status)
                 put("parts", s.parts); put("durationMs", s.durationMs)
+                put("jobState", s.jobState ?: JSONObject.NULL); put("plannedChunks", s.plannedChunks)
             }) }
             runOnUiThread {
                 web.evaluateJavascript("window.renderSessions && window.renderSessions(" + JSONObject.quote(data.toString()) + ")", null)

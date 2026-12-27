@@ -5,9 +5,17 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-data class SessionRow(val id: Long, val title: String, val status: String, val parts: Int, val durationMs: Long)
+data class SessionRow(
+    val id: Long,
+    val title: String,
+    val status: String,
+    val parts: Int,
+    val durationMs: Long,
+    val jobState: String?,
+    val plannedChunks: Int
+)
 
-class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 2) {
+class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 3) {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -17,10 +25,18 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         db.execSQL("CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'OPEN', created_at INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE audio_parts (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, name TEXT NOT NULL, path TEXT NOT NULL, mime TEXT, bytes INTEGER NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL, added_at INTEGER NOT NULL, UNIQUE(session_id,position))")
         db.execSQL("CREATE INDEX audio_session_order ON audio_parts(session_id,position)")
+        createProcessingTables(db)
+    }
+
+    private fun createProcessingTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE processing_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE, state TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, error TEXT)")
+        db.execSQL("CREATE TABLE audio_chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES processing_jobs(id) ON DELETE CASCADE, audio_part_id INTEGER NOT NULL REFERENCES audio_parts(id) ON DELETE CASCADE, sequence INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'PLANNED', transcript_path TEXT, UNIQUE(job_id,sequence))")
+        db.execSQL("CREATE INDEX chunks_job_order ON audio_chunks(job_id,sequence)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE audio_parts ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0")
+        if (oldVersion < 3) createProcessingTables(db)
     }
 
     fun createSession(title: String): Long {
@@ -37,8 +53,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         db.beginTransaction()
         try {
             val open = db.rawQuery("SELECT 1 FROM sessions WHERE id=? AND status='OPEN'", arrayOf(id.toString()))
-            val canAdd = open.use { it.moveToFirst() }
-            check(canAdd) { "This lecture session is no longer open." }
+            check(open.use { it.moveToFirst() }) { "This lecture session is no longer open." }
             val c = db.rawQuery("SELECT COALESCE(MAX(position),0)+1 FROM audio_parts WHERE session_id=?", arrayOf(id.toString()))
             val position = c.use { if (it.moveToFirst()) it.getInt(0) else 1 }
             val v = ContentValues().apply {
@@ -63,8 +78,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         db.beginTransaction()
         try {
             val c = db.rawQuery("SELECT COUNT(*) FROM audio_parts WHERE session_id=?", arrayOf(id.toString()))
-            val count = c.use { if (it.moveToFirst()) it.getInt(0) else 0 }
-            if (count == 0) return false
+            if (c.use { it.moveToFirst() && it.getInt(0) == 0 }) return false
             val v = ContentValues().apply { put("status", "READY") }
             val changed = db.update("sessions", v, "id=? AND status='OPEN'", arrayOf(id.toString())) > 0
             if (changed) db.setTransactionSuccessful()
@@ -74,16 +88,91 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         }
     }
 
+    /**
+     * Creates a durable, ordered chunk plan. Audio is not modified or split here;
+     * the plan records time windows for a later local transcription engine.
+     */
+    fun prepareTranscriptionPlan(sessionId: Long): Int {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val session = db.rawQuery("SELECT status FROM sessions WHERE id=?", arrayOf(sessionId.toString()))
+            val sessionStatus = session.use { if (it.moveToFirst()) it.getString(0) else null }
+            check(sessionStatus == "READY") { "Finish audio intake before preparing transcription." }
+
+            val existing = db.rawQuery(
+                "SELECT id FROM processing_jobs WHERE session_id=?", arrayOf(sessionId.toString())
+            )
+            val existingId = existing.use { if (it.moveToFirst()) it.getLong(0) else null }
+            if (existingId != null) {
+                val count = db.rawQuery("SELECT COUNT(*) FROM audio_chunks WHERE job_id=?", arrayOf(existingId.toString()))
+                val existingCount = count.use { if (it.moveToFirst()) it.getInt(0) else 0 }
+                db.setTransactionSuccessful()
+                return existingCount
+            }
+
+            val now = System.currentTimeMillis()
+            val jobValues = ContentValues().apply {
+                put("session_id", sessionId); put("state", "PLANNING")
+                put("created_at", now); put("updated_at", now)
+            }
+            val jobId = db.insertOrThrow("processing_jobs", null, jobValues)
+            val parts = db.rawQuery(
+                "SELECT id,duration_ms FROM audio_parts WHERE session_id=? ORDER BY position",
+                arrayOf(sessionId.toString())
+            )
+            var sequence = 0
+            parts.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val partId = cursor.getLong(0)
+                    val duration = cursor.getLong(1)
+                    check(duration > 0L) { "An audio part has no valid duration; re-import that file." }
+                    var start = 0L
+                    while (start < duration) {
+                        val end = minOf(start + CHUNK_WINDOW_MS, duration)
+                        val values = ContentValues().apply {
+                            put("job_id", jobId); put("audio_part_id", partId)
+                            put("sequence", sequence++); put("start_ms", start); put("end_ms", end)
+                            put("state", "PLANNED")
+                        }
+                        db.insertOrThrow("audio_chunks", null, values)
+                        if (end >= duration) break
+                        start = (end - CHUNK_OVERLAP_MS).coerceAtLeast(start + 1L)
+                    }
+                }
+            }
+            check(sequence > 0) { "No audio chunks could be planned." }
+            val update = ContentValues().apply {
+                put("state", "PLAN_READY"); put("updated_at", System.currentTimeMillis())
+            }
+            db.update("processing_jobs", update, "id=?", arrayOf(jobId.toString()))
+            db.setTransactionSuccessful()
+            return sequence
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun sessions(): List<SessionRow> =
         readableDatabase.rawQuery(
-            "SELECT s.id,s.title,s.status,COUNT(a.id),COALESCE(SUM(a.duration_ms),0) " +
+            "SELECT s.id,s.title,s.status,COUNT(a.id),COALESCE(SUM(a.duration_ms),0)," +
+                "(SELECT j.state FROM processing_jobs j WHERE j.session_id=s.id)," +
+                "(SELECT COUNT(*) FROM audio_chunks ch JOIN processing_jobs j2 ON j2.id=ch.job_id WHERE j2.session_id=s.id) " +
                 "FROM sessions s LEFT JOIN audio_parts a ON a.session_id=s.id " +
                 "GROUP BY s.id ORDER BY s.created_at DESC", null
         ).use { c ->
             buildList {
                 while (c.moveToNext()) add(
-                    SessionRow(c.getLong(0), c.getString(1), c.getString(2), c.getInt(3), c.getLong(4))
+                    SessionRow(
+                        c.getLong(0), c.getString(1), c.getString(2), c.getInt(3),
+                        c.getLong(4), if (c.isNull(5)) null else c.getString(5), c.getInt(6)
+                    )
                 )
             }
         }
+
+    companion object {
+        const val CHUNK_WINDOW_MS = 10 * 60 * 1000L
+        const val CHUNK_OVERLAP_MS = 15 * 1000L
+    }
 }
