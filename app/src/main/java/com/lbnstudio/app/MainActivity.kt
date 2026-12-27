@@ -278,6 +278,46 @@ class MainActivity : Activity() {
             }
         }
 
+        @JavascriptInterface fun generateCorrectionSuggestions(id: Long) {
+            if (!NotesModelFiles(this@MainActivity).isReady()) { notice("Import an offline notes model before requesting correction suggestions."); return }
+            io.execute {
+                try {
+                    check(db.semanticAuditMarkdown(id) != null) { "Run the semantic omission audit before requesting suggestions." }
+                    check(db.noteCorrectionTasks(id).isNotEmpty()) { "The latest audit has no actionable findings." }
+                    val request = OneTimeWorkRequestBuilder<NoteCorrectionsWorker>()
+                        .setInputData(Data.Builder().putLong(NoteCorrectionsWorker.KEY_SESSION_ID, id).build()).build()
+                    WorkManager.getInstance(this@MainActivity).enqueueUniqueWork(
+                        "lbn-corrections-session-" + id, ExistingWorkPolicy.REPLACE, request)
+                    runOnUiThread { notice("Local correction suggestions queued. Nothing changes until you approve it.") }
+                } catch (error: Exception) { runOnUiThread { notice(error.message ?: "Could not prepare correction suggestions.") } }
+            }
+        }
+
+        @JavascriptInterface fun viewCorrectionSuggestions(id: Long) {
+            io.execute {
+                val json = db.noteCorrectionProposalsJson(id)
+                runOnUiThread {
+                    web.evaluateJavascript("window.renderCorrectionProposals && window.renderCorrectionProposals(" +
+                        JSONObject.quote(json) + "," + id + ")", null)
+                }
+            }
+        }
+
+        @JavascriptInterface fun reviewCorrectionSuggestion(id: Long, proposalId: Long, accept: Boolean) {
+            io.execute {
+                try {
+                    val reviewed = db.reviewNoteCorrection(id, proposalId, accept)
+                    runOnUiThread {
+                        notice(if (reviewed && accept) "Correction accepted. Source provenance is retained; rerun the omission audit."
+                            else if (reviewed) "Suggestion rejected. Notes remain unchanged."
+                            else "Suggestion is stale or already reviewed; reload suggestions.")
+                        viewCorrectionSuggestions(id)
+                        refreshSessions()
+                    }
+                } catch (error: Exception) { runOnUiThread { notice(error.message ?: "Could not review this suggestion.") } }
+            }
+        }
+
         @JavascriptInterface fun editNotes(id: Long) {
             io.execute {
                 val sections = db.noteSectionsJson(id)

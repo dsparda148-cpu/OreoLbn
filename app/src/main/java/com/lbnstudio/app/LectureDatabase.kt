@@ -30,6 +30,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         createNotesFoundationTables(db)
         createNoteGenerationTable(db)
         createNoteAuditTable(db)
+        createNoteCorrectionTables(db)
     }
 
     private fun createNotesFoundationTables(db: SQLiteDatabase) {
