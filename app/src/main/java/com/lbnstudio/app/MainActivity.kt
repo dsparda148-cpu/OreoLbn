@@ -139,7 +139,7 @@ class MainActivity : Activity() {
                     runCatching { entries.put(JSONObject(line)) }
                 }
             }
-            JSONObject().put("entries",entries).put("totalAvailable",if(file.isFile) file.readLines().size else 0).toString()
+            JSONObject().put("entries",entries).put("totalAvailable",if(file.isFile) file.useLines { it.count() } else 0).toString()
         } catch(error:Exception) {
             JSONObject().put("entries",JSONArray()).put("error",error.message ?: "Could not read local execution log.").toString()
         }

@@ -8,7 +8,7 @@ Private, local-first Android application for comprehensive Lecture-Based Notes (
 - Audit and correction stages freeze their own runtime ID and exact model SHA-256 per lecture session. Interrupted work cannot silently resume on a different model.
 - Adds a private append-only JSONL execution ledger with session/stage, runtime/model fingerprint, prompt version, batch index, character counts, elapsed time and outcome. Transcript, prompt and generated text are never written to the ledger.
 - LiteRT-LM remains the established default. llama.cpp remains experimental and requires its matching local smoke test.
-- The independent two-model council intentionally remains on its existing two distinct LiteRT-LM files; its role-specific frozen model assignments and checkpoints are not replaced by the single-model stage router.
+- The independent two-model council retains its two distinct LiteRT-LM files and role-specific checkpoints, while both reviewer passes now use the common router and private execution ledger. No single-model selection replaces either reviewer; llama.cpp council execution remains disabled.
 - No cloud inference, external telemetry, model downloads or automatic fallback.
 
 ## Previous foundation — 2.4.0

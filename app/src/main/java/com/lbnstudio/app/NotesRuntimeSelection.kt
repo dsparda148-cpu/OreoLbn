@@ -156,7 +156,7 @@ object LocalInferenceLedger {
     fun record(
         context:Context,sessionId:Long,stage:NotesRuntimeStage,assignment:NotesRuntimeAssignment,
         event:String,batchIndex:Int,promptChars:Int,outputChars:Int=0,elapsedMs:Long=0L,errorType:String?=null
-    ) {
+    ) = runCatching {
         val row=org.json.JSONObject()
             .put("timestamp_utc_ms",System.currentTimeMillis())
             .put("session_id",sessionId)
@@ -183,7 +183,6 @@ object LocalInferenceLedger {
             }
         }
     }
-}
 
 /** Unified local router. Ledger metadata excludes all transcript, prompt and output content. */
 object NotesRuntimeRouter {
