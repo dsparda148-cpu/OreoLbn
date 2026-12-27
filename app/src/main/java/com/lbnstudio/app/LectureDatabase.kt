@@ -15,7 +15,7 @@ data class SessionRow(
     val plannedChunks: Int
 )
 
-class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 7) {
+class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 8) {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -28,6 +28,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         createProcessingTables(db)
         createTranscriptTable(db)
         createNotesFoundationTables(db)
+        createNoteGenerationTable(db)
     }
 
     private fun createNotesFoundationTables(db: SQLiteDatabase) {
@@ -37,6 +38,11 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         db.execSQL("CREATE TABLE note_sections (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES notes_documents(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL, heading TEXT NOT NULL, content TEXT NOT NULL, source_structure_ids_json TEXT NOT NULL, UNIQUE(document_id,ordinal))")
         db.execSQL("CREATE TABLE coverage_records (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES notes_documents(id) ON DELETE CASCADE, structure_id INTEGER NOT NULL REFERENCES transcript_structure(id) ON DELETE CASCADE, status TEXT NOT NULL, note_section_id INTEGER REFERENCES note_sections(id) ON DELETE SET NULL, rationale TEXT, checked_at INTEGER NOT NULL, UNIQUE(document_id,structure_id))")
         db.execSQL("CREATE TABLE verification_records (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES notes_documents(id) ON DELETE CASCADE, scope TEXT NOT NULL, status TEXT NOT NULL, findings_json TEXT NOT NULL, verifier TEXT NOT NULL, created_at INTEGER NOT NULL)")
+    }
+
+    private fun createNoteGenerationTable(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE note_generation_batches (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES notes_documents(id) ON DELETE CASCADE, batch_index INTEGER NOT NULL, source_block_ids_json TEXT NOT NULL, state TEXT NOT NULL, output_json TEXT, error TEXT, updated_at INTEGER NOT NULL, UNIQUE(document_id,batch_index))")
+        db.execSQL("CREATE INDEX note_batches_document_order ON note_generation_batches(document_id,batch_index)")
     }
 
     private fun createProcessingTables(db: SQLiteDatabase) {
@@ -57,6 +63,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         if (oldVersion < 5) createTranscriptTable(db)
         else if (oldVersion < 6) db.execSQL("ALTER TABLE transcript_segments ADD COLUMN timing_json TEXT")
         if (oldVersion < 7) createNotesFoundationTables(db)
+        if (oldVersion < 8) createNoteGenerationTable(db)
     }
 
     fun createSession(title: String): Long {
@@ -300,6 +307,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 }
                 db.insertOrThrow("notes_documents", null, document)
             } else {
+                db.delete("note_generation_batches", "document_id=?", arrayOf(existingDocument.toString()))
                 db.delete("note_sections", "document_id=?", arrayOf(existingDocument.toString()))
                 db.delete("verification_records", "document_id=?", arrayOf(existingDocument.toString()))
                 db.execSQL(
@@ -332,6 +340,181 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 }
             }
         }
+
+    data class NoteBatchRecord(
+        val index: Int, val sourceBlockIds: List<Int>, val state: String, val outputJson: String?
+    )
+
+    fun prepareNoteGeneration(sessionId: Long, batches: List<NotePromptBatch>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val document = db.rawQuery(
+                "SELECT id,state FROM notes_documents WHERE session_id=?", arrayOf(sessionId.toString())
+            ).use { if (it.moveToFirst()) it.getLong(0) to it.getString(1) else null }
+                ?: throw IllegalStateException("Transcript structure has not been created.")
+            val documentId = document.first
+            val documentState = document.second
+            val existing = db.rawQuery(
+                "SELECT batch_index,source_block_ids_json FROM note_generation_batches WHERE document_id=? ORDER BY batch_index",
+                arrayOf(documentId.toString())
+            ).use { c -> buildList { while (c.moveToNext()) add(c.getInt(0) to c.getString(1)) } }
+            val expected = batches.map { it.index to org.json.JSONArray(it.sourceBlockIds).toString() }
+            val samePlan = existing == expected
+            val reset = !samePlan || documentState == "NOTES_READY"
+            val now = System.currentTimeMillis()
+            if (reset) {
+                db.delete("note_generation_batches", "document_id=?", arrayOf(documentId.toString()))
+                db.delete("note_sections", "document_id=?", arrayOf(documentId.toString()))
+                db.delete("coverage_records", "document_id=?", arrayOf(documentId.toString()))
+                db.delete("verification_records", "document_id=?", arrayOf(documentId.toString()))
+                batches.forEach { batch ->
+                    val values = ContentValues().apply {
+                        put("document_id", documentId); put("batch_index", batch.index)
+                        put("source_block_ids_json", org.json.JSONArray(batch.sourceBlockIds).toString())
+                        put("state", "PENDING"); put("updated_at", now)
+                    }
+                    db.insertOrThrow("note_generation_batches", null, values)
+                }
+            } else {
+                db.execSQL(
+                    "UPDATE note_generation_batches SET state='PENDING', error=NULL, updated_at=? " +
+                        "WHERE document_id=? AND state!='COMPLETE'",
+                    arrayOf(now, documentId)
+                )
+            }
+            db.execSQL(
+                "UPDATE notes_documents SET state='GENERATING', content_markdown=NULL, updated_at=? WHERE id=?",
+                arrayOf(now, documentId)
+            )
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun noteGenerationBatches(sessionId: Long): List<NoteBatchRecord> =
+        readableDatabase.rawQuery(
+            "SELECT b.batch_index,b.source_block_ids_json,b.state,b.output_json FROM note_generation_batches b " +
+                "JOIN notes_documents d ON d.id=b.document_id WHERE d.session_id=? ORDER BY b.batch_index",
+            arrayOf(sessionId.toString())
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val ids = org.json.JSONArray(c.getString(1))
+                    add(NoteBatchRecord(
+                        c.getInt(0), (0 until ids.length()).map { ids.getInt(it) },
+                        c.getString(2), if (c.isNull(3)) null else c.getString(3)
+                    ))
+                }
+            }
+        }
+
+    fun markNoteBatchRunning(sessionId: Long, batchIndex: Int) {
+        val values = ContentValues().apply {
+            put("state", "RUNNING"); putNull("error"); put("updated_at", System.currentTimeMillis())
+        }
+        check(writableDatabase.update(
+            "note_generation_batches", values,
+            "batch_index=? AND document_id=(SELECT id FROM notes_documents WHERE session_id=?)",
+            arrayOf(batchIndex.toString(), sessionId.toString())
+        ) == 1)
+    }
+
+    fun completeNoteBatch(sessionId: Long, batchIndex: Int, outputJson: String) {
+        val values = ContentValues().apply {
+            put("state", "COMPLETE"); put("output_json", outputJson); putNull("error")
+            put("updated_at", System.currentTimeMillis())
+        }
+        check(writableDatabase.update(
+            "note_generation_batches", values,
+            "batch_index=? AND document_id=(SELECT id FROM notes_documents WHERE session_id=?)",
+            arrayOf(batchIndex.toString(), sessionId.toString())
+        ) == 1)
+    }
+
+    fun failNoteBatch(sessionId: Long, batchIndex: Int, error: String?) {
+        val values = ContentValues().apply {
+            put("state", "FAILED"); put("error", error?.take(500)); put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.update(
+            "note_generation_batches", values,
+            "batch_index=? AND document_id=(SELECT id FROM notes_documents WHERE session_id=?)",
+            arrayOf(batchIndex.toString(), sessionId.toString())
+        )
+    }
+
+    fun updateNotesDocumentState(sessionId: Long, state: String) {
+        val values = ContentValues().apply { put("state", state); put("updated_at", System.currentTimeMillis()) }
+        writableDatabase.update("notes_documents", values, "session_id=?", arrayOf(sessionId.toString()))
+    }
+
+    fun saveGeneratedNotes(sessionId: Long, draft: CompleteNotesDraft) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val documentId = db.rawQuery(
+                "SELECT id FROM notes_documents WHERE session_id=?", arrayOf(sessionId.toString())
+            ).use { if (it.moveToFirst()) it.getLong(0) else null }
+                ?: throw IllegalStateException("Notes document is missing.")
+            val structureIds = db.rawQuery(
+                "SELECT id,ordinal FROM transcript_structure WHERE session_id=? ORDER BY ordinal",
+                arrayOf(sessionId.toString())
+            ).use { c -> buildMap { while (c.moveToNext()) put(c.getInt(1) + 1, c.getLong(0)) } }
+            val allBlockIds = structureIds.keys
+            require(allBlockIds.isNotEmpty()) { "No source blocks are available." }
+            db.delete("note_sections", "document_id=?", arrayOf(documentId.toString()))
+            db.delete("coverage_records", "document_id=?", arrayOf(documentId.toString()))
+            val now = System.currentTimeMillis()
+            val sections = mutableListOf<GeneratedNoteSection>()
+            sections += draft.sections
+            if (draft.keyPoints.isNotEmpty()) sections += GeneratedNoteSection(
+                "Key Points", draft.keyPoints.joinToString("\n") { "- $it" }, allBlockIds.toList()
+            )
+            if (draft.activeRecall.isNotEmpty()) sections += GeneratedNoteSection(
+                "Active Recall",
+                draft.activeRecall.mapIndexed { i, q -> "${i + 1}. Q: ${q.question}\n   A: ${q.answer}" }.joinToString("\n\n"),
+                allBlockIds.toList()
+            )
+            if (draft.uncertainties.isNotEmpty()) sections += GeneratedNoteSection(
+                "Claims or passages requiring review",
+                draft.uncertainties.joinToString("\n") { "- $it" }, allBlockIds.toList()
+            )
+            val sectionForBlock = mutableMapOf<Int, Long>()
+            sections.forEachIndexed { index, section ->
+                val sourceDbIds = section.sourceBlockIds.distinct().map { id ->
+                    structureIds[id] ?: throw IllegalArgumentException("Generated notes reference an unknown source block.")
+                }
+                val values = ContentValues().apply {
+                    put("document_id", documentId); put("ordinal", index); put("heading", section.heading)
+                    put("content", section.contentMarkdown)
+                    put("source_structure_ids_json", org.json.JSONArray(sourceDbIds).toString())
+                }
+                val sectionId = db.insertOrThrow("note_sections", null, values)
+                section.sourceBlockIds.forEach { blockId -> sectionForBlock.putIfAbsent(blockId, sectionId) }
+            }
+            require(sectionForBlock.keys.containsAll(allBlockIds)) {
+                "At least one source block is not mapped to a note section."
+            }
+            allBlockIds.forEach { blockId ->
+                val coverage = ContentValues().apply {
+                    put("document_id", documentId); put("structure_id", structureIds.getValue(blockId))
+                    put("status", "COVERED"); put("note_section_id", sectionForBlock.getValue(blockId))
+                    put("rationale", "Referenced by a generated note section."); put("checked_at", now)
+                }
+                db.insertOrThrow("coverage_records", null, coverage)
+            }
+            val document = ContentValues().apply {
+                put("state", "NOTES_READY"); put("content_markdown", draft.markdown); put("updated_at", now)
+            }
+            db.update("notes_documents", document, "id=?", arrayOf(documentId.toString()))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun notesMarkdown(sessionId: Long): String? =
+        readableDatabase.rawQuery(
+            "SELECT content_markdown FROM notes_documents WHERE session_id=? AND state='NOTES_READY'",
+            arrayOf(sessionId.toString())
+        ).use { if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null }
 
     fun transcribedChunkCount(sessionId: Long): Int =
         readableDatabase.rawQuery(
