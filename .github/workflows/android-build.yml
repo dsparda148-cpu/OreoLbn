@@ -1,6 +1,9 @@
 name: Android build and unit tests
 
 on:
+  push:
+    branches:
+      - dev/lbn-studio-foundation
   workflow_dispatch:
 
 permissions:
