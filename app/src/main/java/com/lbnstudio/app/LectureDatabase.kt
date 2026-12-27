@@ -15,7 +15,7 @@ data class SessionRow(
     val plannedChunks: Int
 )
 
-class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 3) {
+class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 4) {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -37,6 +37,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE audio_parts ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0")
         if (oldVersion < 3) createProcessingTables(db)
+        if (oldVersion < 4) db.execSQL("ALTER TABLE audio_chunks ADD COLUMN output_path TEXT")
     }
 
     fun createSession(title: String): Long {
@@ -151,6 +152,34 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         } finally {
             db.endTransaction()
         }
+    }
+
+
+    data class ChunkTask(val id: Long, val audioPath: String, val startMs: Long, val endMs: Long, val sequence: Int)
+
+    fun pendingChunks(sessionId: Long): List<ChunkTask> =
+        readableDatabase.rawQuery(
+            "SELECT ch.id,a.path,ch.start_ms,ch.end_ms,ch.sequence FROM audio_chunks ch " +
+                "JOIN processing_jobs j ON j.id=ch.job_id JOIN audio_parts a ON a.id=ch.audio_part_id " +
+                "WHERE j.session_id=? AND ch.state!='READY' ORDER BY ch.sequence",
+            arrayOf(sessionId.toString())
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) add(ChunkTask(c.getLong(0),c.getString(1),c.getLong(2),c.getLong(3),c.getInt(4)))
+            }
+        }
+
+    fun markChunkReady(chunkId: Long, outputPath: String) {
+        val values = ContentValues().apply { put("state","READY"); put("output_path",outputPath) }
+        check(writableDatabase.update("audio_chunks",values,"id=?",arrayOf(chunkId.toString())) == 1)
+    }
+
+    fun updateJobState(sessionId: Long, state: String, error: String? = null) {
+        val values = ContentValues().apply {
+            put("state",state); put("updated_at",System.currentTimeMillis())
+            if (error == null) putNull("error") else put("error",error.take(500))
+        }
+        writableDatabase.update("processing_jobs",values,"session_id=?",arrayOf(sessionId.toString()))
     }
 
     fun sessions(): List<SessionRow> =
