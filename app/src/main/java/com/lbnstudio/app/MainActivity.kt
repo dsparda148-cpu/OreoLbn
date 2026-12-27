@@ -152,6 +152,39 @@ class MainActivity : Activity() {
             }
         }
 
+        @JavascriptInterface fun structureTranscript(id: Long) {
+            val state = db.jobState(id)
+            if (state != "TRANSCRIPTION_READY" && state != "STRUCTURE_FAILED" && state != "STRUCTURE_READY") {
+                runOnUiThread { notice("Complete transcription before structuring the transcript.") }
+                return
+            }
+            val request = OneTimeWorkRequestBuilder<StructureTranscriptWorker>()
+                .setInputData(Data.Builder().putLong(StructureTranscriptWorker.KEY_SESSION_ID, id).build())
+                .build()
+            WorkManager.getInstance(this@MainActivity).enqueueUniqueWork(
+                "lbn-structure-session-" + id, ExistingWorkPolicy.KEEP, request
+            )
+            runOnUiThread {
+                notice("Transcript structure pass queued locally.")
+                refreshSessions()
+            }
+        }
+
+        @JavascriptInterface fun viewStructure(id: Long) {
+            io.execute {
+                val content = db.transcriptStructure(id).joinToString("\\n\\n") { unit ->
+                    val sources = unit.sourceChunkIds.joinToString(",")
+                    "[Block ${unit.ordinal + 1} | Audio ${unit.audioPartPosition} | " +
+                        "${unit.startMs}–${unit.endMs} ms | source chunks: $sources]" +
+                        (if (unit.flags.isEmpty()) "" else " [${unit.flags.joinToString()}]") +
+                        "\\n" + unit.text
+                }
+                runOnUiThread {
+                    web.evaluateJavascript("window.renderStructure && window.renderStructure(" + JSONObject.quote(content) + ")", null)
+                }
+            }
+        }
+
         @JavascriptInterface fun refresh() = refreshSessions()
     }
 

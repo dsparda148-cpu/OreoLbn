@@ -2,7 +2,7 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 1.0.0
+## Current foundation — 1.1.0
 - Ordered lecture sessions and private audio intake.
 - Durable audio chunk preparation with per-chunk checkpoints.
 - sherpa-onnx v2.0.4 Android runtime integration.
@@ -18,12 +18,17 @@ Private, local-first Android application for comprehensive Lecture-Based Notes (
 - Deterministic transcript structuring into bounded ordered blocks with source chunk IDs, audio-part position and source time ranges.
 - Derived structure does not rewrite the immutable source transcript; overlap de-duplication is applied only to the derived view.
 - SQLite foundation for note documents, ordered note sections, per-source coverage records and verification findings.
+- User-triggered, recoverable WorkManager transcript-structure pass with visible session states.
+- Rebuilds invalidate previous note sections and verification records so stale notes cannot silently survive a changed source structure.
 - Unit tests cover overlap de-duplication and structure ordering, source mapping, block splitting and invalid timing.
 
 ## Transcript structure and notes foundation
 The structure pass is deterministic and conservative. It groups existing transcript sentences into bounded blocks (up to four sentences or approximately 1,200 characters), retains each block's originating audio-part/chunk reference and source time window, and records invalid timing as a flag rather than correcting it. It does not invent topic headings, paraphrase the lecturer, or generate notes. Original chunk transcripts remain unchanged.
 
 SQLite now includes persistence foundations for structured transcript blocks, note documents, ordered note sections, source-to-note coverage records and verification findings. These are schema foundations only: no local LLM, note synthesis, coverage audit or verifier is claimed as integrated in this release.
+
+## Running transcript structure
+After a session reaches `TRANSCRIPTION_READY`, choose **Build structure**. LBN creates deterministic transcript blocks locally and exposes their source audio-part, time-window and chunk references. The pass is idempotent and can be retried; rebuilding clears stale note sections and verification records and advances the source revision. It does not generate topic labels, summaries or AI notes yet.
 
 ## One-time model setup
 The model is intentionally not bundled into the APK. Download and extract the multilingual `sherpa-onnx-whisper-tiny` archive from the [official sherpa-onnx ASR model releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models), then import:

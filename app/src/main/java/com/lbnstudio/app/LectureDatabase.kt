@@ -289,11 +289,25 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 }
                 db.insertOrThrow("transcript_structure", null, values)
             }
-            val document = ContentValues().apply {
-                put("session_id", sessionId); put("state", "STRUCTURED")
-                put("source_revision", units.size); put("updated_at", now); put("created_at", now)
+            val existingDocument = db.rawQuery(
+                "SELECT id FROM notes_documents WHERE session_id=?", arrayOf(sessionId.toString())
+            ).use { if (it.moveToFirst()) it.getLong(0) else null }
+            if (existingDocument == null) {
+                val document = ContentValues().apply {
+                    put("session_id", sessionId); put("state", "STRUCTURED")
+                    put("source_revision", 1); putNull("content_markdown")
+                    put("updated_at", now); put("created_at", now)
+                }
+                db.insertOrThrow("notes_documents", null, document)
+            } else {
+                db.delete("note_sections", "document_id=?", arrayOf(existingDocument.toString()))
+                db.delete("verification_records", "document_id=?", arrayOf(existingDocument.toString()))
+                db.execSQL(
+                    "UPDATE notes_documents SET state='STRUCTURED', source_revision=source_revision+1, " +
+                        "content_markdown=NULL, updated_at=? WHERE id=?",
+                    arrayOf(now, existingDocument)
+                )
             }
-            db.insertWithOnConflict("notes_documents", null, document, SQLiteDatabase.CONFLICT_IGNORE)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
         return units.size
