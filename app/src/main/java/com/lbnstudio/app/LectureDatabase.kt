@@ -315,6 +315,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 db.insertOrThrow("notes_documents", null, document)
             } else {
                 db.delete("note_generation_batches", "document_id=?", arrayOf(existingDocument.toString()))
+                db.delete("note_audit_batches", "document_id=?", arrayOf(existingDocument.toString()))
                 db.delete("note_sections", "document_id=?", arrayOf(existingDocument.toString()))
                 db.delete("verification_records", "document_id=?", arrayOf(existingDocument.toString()))
                 db.execSQL(
@@ -374,6 +375,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
             val now = System.currentTimeMillis()
             if (reset) {
                 db.delete("note_generation_batches", "document_id=?", arrayOf(documentId.toString()))
+                db.delete("note_audit_batches", "document_id=?", arrayOf(documentId.toString()))
                 db.delete("note_sections", "document_id=?", arrayOf(documentId.toString()))
                 db.delete("coverage_records", "document_id=?", arrayOf(documentId.toString()))
                 db.delete("verification_records", "document_id=?", arrayOf(documentId.toString()))
