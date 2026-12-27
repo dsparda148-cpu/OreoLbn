@@ -2,24 +2,24 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 0.5.0
+## Current foundation — 0.6.0
 - Native lecture sessions with ordered, private audio intake.
 - Audio metadata validation and duration tracking.
 - Versioned SQLite schema with foreign-key enforcement.
-- Durable processing-job records and ordered audio chunk manifests.
-- Ten-minute chunk windows with fifteen-second overlap metadata.
-- WorkManager-backed local preparation task with unique-work protection.
-- Session UI displays processing-plan state and planned chunk count.
+- Durable processing jobs and ordered chunk manifests with overlap windows.
+- Local audio sample extraction into per-chunk M4A files using Android MediaExtractor/MediaMuxer.
+- Per-chunk completion persisted in SQLite; interrupted jobs can resume without reprocessing completed chunks.
+- WorkManager-backed preparation with unique-work protection.
 
 ## Processing boundary
-The preparation worker currently creates a persistent chunk manifest only. It does **not** split or transcode audio, run speech recognition, or generate notes. Those capabilities will be added as separate local-only engine stages and validated before being presented as complete.
+This milestone prepares audio chunks only. It does **not** perform speech recognition, transcript merging, model inference, or note generation. The M4A muxer path depends on Android codec/container support; unsupported source audio fails explicitly. Chunk extraction is not a universal audio transcoder. Actual local transcription will be integrated and validated as a separate engine stage.
 
 ## Privacy and permissions
 - No Internet permission is declared by the Android app.
 - No cloud transcription, AI fallback, telemetry, or automatic cloud backup.
-- Audio remains in app-private internal storage.
+- Original audio and prepared chunks remain in app-private internal storage.
 - User-selected document URIs are read through Android's document picker.
 - Hosted CI workflows must not be triggered without explicit approval.
 
 ## Build and validation
-Open in Android Studio and allow Gradle sync. Android Gradle Plugin 8.7.3 and Kotlin 2.0.21 are configured. This source milestone has not yet been compiled or device-tested.
+Open in Android Studio and allow Gradle sync. Android Gradle Plugin 8.7.3 and Kotlin 2.0.21 are configured. This source milestone has not yet been compiled or device-tested. Validate supported source formats and interruption recovery on-device before relying on this stage.
