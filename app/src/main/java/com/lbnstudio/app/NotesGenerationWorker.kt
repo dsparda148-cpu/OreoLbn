@@ -45,6 +45,7 @@ class NotesGenerationWorker(appContext: Context, params: WorkerParameters) :
                 onCompleted = { index, raw ->
                     NoteGenerationPipeline.parseAndValidate(raw, batches[index].sourceBlockIds.toSet())
                     database.completeNoteBatch(sessionId, index, raw)
+                    activeBatch = -1
                 }
             )
 
