@@ -2,7 +2,7 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 1.8.0
+## Current foundation — 1.9.0
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
@@ -30,6 +30,13 @@ Private, local-first Android application for comprehensive Lecture-Based Notes (
 - Strict JSON response validation rejects missing/unknown source IDs and sections that fail to map every source block.
 - Generated notes include detailed sections, Key Points, Active Recall Q&A, and flagged uncertainties; SQLite coverage records map every source block to a note section.
 - Unit tests cover overlap de-duplication, source mapping, block ordering/splitting, invalid timing, notes batch preservation, required output sections and incomplete-coverage rejection.
+
+## Independent local model-council review — 1.9.0
+- Adds two separately prompted, sequential review passes over every source block and its mapped notes: a fidelity reviewer focused on omissions and preservation, and a skeptical-claim reviewer focused on unsupported assertions and distorted qualifications.
+- Each pass returns strict, source-ID-validated findings with confidence and rationale. The app compares findings, shows exact-text overlap and reviewer-specific concerns, and retains both reviewers' complete observations.
+- Council batches checkpoint each reviewer result independently, allowing interrupted runs to resume without repeating completed passes.
+- The council never rewrites or auto-accepts note content. Findings are review targets for the user.
+- Both passes use the same imported local LiteRT-LM model in separate sequential inference conversations. They are distinct review passes, not independent model providers; shared model limitations remain. True multi-provider council support requires additional model/runtime management and is not claimed in this release.
 
 ## Revision intelligence and source traceability — 1.8.0
 - Adds a section-level evidence viewer showing the exact stored transcript-structure passages linked to each note section, including audio-part position, source time range and originating chunk IDs.

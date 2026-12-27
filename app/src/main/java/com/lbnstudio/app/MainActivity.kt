@@ -248,6 +248,37 @@ class MainActivity : Activity() {
             }
         }
 
+
+        @JavascriptInterface fun runNoteCouncil(id: Long) {
+            if (!NotesModelFiles(this@MainActivity).isReady()) { runOnUiThread { notice("Import an offline notes model before running the council.") }; return }
+            if (db.notesMarkdown(id) == null) { runOnUiThread { notice("Generate complete notes before running the council.") }; return }
+            val request = OneTimeWorkRequestBuilder<NotesCouncilWorker>()
+                .setInputData(Data.Builder().putLong(NotesCouncilWorker.KEY_SESSION_ID, id).build()).build()
+            WorkManager.getInstance(this@MainActivity).enqueueUniqueWork(
+                "lbn-council-session-" + id, ExistingWorkPolicy.KEEP, request
+            )
+            runOnUiThread { notice("Two separate local review passes queued. The council will report overlapping concerns and disagreements without changing your notes."); refreshSessions() }
+        }
+
+
+        @JavascriptInterface fun exportNoteCouncil(id: Long) {
+            io.execute {
+                val content=db.noteCouncilReportMarkdown(id)
+                if(content==null){runOnUiThread{notice("Run the independent review council before exporting its report.")};return@execute}
+                val base=safeExportName(db.sessions().firstOrNull{it.id==id}?.title?:"Lecture")
+                launchExport(content.toByteArray(Charsets.UTF_8),"text/markdown",base+"_Model_Council_Review.md")
+            }
+        }
+
+        @JavascriptInterface fun viewNoteCouncil(id: Long) {
+            io.execute {
+                val content = db.noteCouncilReportMarkdown(id) ?: "No completed model-council report is available yet."
+                runOnUiThread {
+                    web.evaluateJavascript("window.renderAudit && window.renderAudit(" + JSONObject.quote(content) + ")", null)
+                }
+            }
+        }
+
         @JavascriptInterface fun viewSemanticAudit(id: Long) {
             io.execute {
                 val content = db.semanticAuditMarkdown(id) ?: "No completed semantic audit is available yet."

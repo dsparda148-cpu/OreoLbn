@@ -15,7 +15,7 @@ data class SessionRow(
     val plannedChunks: Int
 )
 
-class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 10) {
+class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 11) {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -31,6 +31,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         createNoteGenerationTable(db)
         createNoteAuditTable(db)
         createNoteCorrectionTables(db)
+        createNoteCouncilTable(db)
     }
 
     private fun createNotesFoundationTables(db: SQLiteDatabase) {
@@ -80,6 +81,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         if (oldVersion < 8) createNoteGenerationTable(db)
         if (oldVersion < 9) createNoteAuditTable(db)
         if (oldVersion < 10) createNoteCorrectionTables(db)
+        if (oldVersion < 11) createNoteCouncilTable(db)
     }
 
     fun createSession(title: String): Long {
@@ -635,7 +637,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 }.trim()}
                 database.update("notes_documents",ContentValues().apply{put("content_markdown",markdown);put("updated_at",System.currentTimeMillis())},"id=?",arrayOf(doc))
                 database.delete("note_audit_batches","document_id=?",arrayOf(doc))
-                database.delete("verification_records","document_id=? AND scope IN ('SEMANTIC_OMISSION','FINAL_REVIEW')",arrayOf(doc))
+                database.delete("verification_records","document_id=? AND scope IN ('SEMANTIC_OMISSION','FINAL_REVIEW','MODEL_COUNCIL')",arrayOf(doc))
             }
             val reviewedAt=System.currentTimeMillis()
             database.update("note_correction_proposals",ContentValues().apply{put("status",if(accept)"ACCEPTED" else "REJECTED");put("reviewed_at",reviewedAt)},"id=?",arrayOf(proposalId))
@@ -683,7 +685,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
             val markdown=db.rawQuery("SELECT heading,content FROM note_sections WHERE document_id=? ORDER BY ordinal",arrayOf(doc.toString())).use{c->buildString{appendLine("# Complete Lecture Notes");appendLine();while(c.moveToNext()){appendLine("## "+c.getString(0));appendLine();appendLine(c.getString(1));appendLine()}}.trim()}
             db.update("notes_documents",ContentValues().apply{put("content_markdown",markdown);put("updated_at",now)},"id=?",arrayOf(doc.toString()))
             db.delete("note_audit_batches","document_id=?",arrayOf(doc.toString()))
-            db.delete("verification_records","document_id=? AND scope IN ('SEMANTIC_OMISSION','FINAL_REVIEW')",arrayOf(doc.toString()))
+            db.delete("verification_records","document_id=? AND scope IN ('SEMANTIC_OMISSION','FINAL_REVIEW','MODEL_COUNCIL')",arrayOf(doc.toString()))
             db.update("note_correction_proposals",ContentValues().apply{put("status","STALE");put("reviewed_at",now)},"document_id=? AND status='PENDING'",arrayOf(doc.toString()))
             db.setTransactionSuccessful();return true
         } finally { db.endTransaction() }
@@ -699,11 +701,74 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         val findings=(0 until arr.length()).map{i->val x=arr.getJSONObject(i);fun strings(k:String):List<String>{val a=x.getJSONArray(k);return (0 until a.length()).map{a.getString(it)}};NoteAuditFinding(x.getInt("block_id"),x.getString("status"),strings("missing_details"),strings("unsupported_claims"),x.getString("rationale"))}
         val revisions=allNoteRevisions(sessionId)
         val report=NoteRevisionPipeline.finalReport(title,NoteAuditPipeline.report(findings),audit.second,latestRevisionAt,sections,revisions)
+        val council=noteCouncilReportMarkdown(sessionId)
+        val completeReport=if(council.isNullOrBlank())report else report+"\n\n---\n\n"+council
         val documentId=readableDatabase.rawQuery("SELECT id FROM notes_documents WHERE session_id=?",arrayOf(sessionId.toString())).use{if(it.moveToFirst())it.getLong(0) else null}?:return null
         val counts=org.json.JSONObject().put("sections",sectionRows.size).put("source_blocks",structure.size).put("revisions",revisions.size).put("audit_created_at",audit.second).put("latest_revision_at",latestRevisionAt)
         val writeDb=writableDatabase;writeDb.beginTransaction()
         try{writeDb.delete("verification_records","document_id=? AND scope='FINAL_REVIEW'",arrayOf(documentId.toString()));writeDb.insertOrThrow("verification_records",null,ContentValues().apply{put("document_id",documentId);put("scope","FINAL_REVIEW");put("status","CURRENT");put("findings_json",counts.toString());put("verifier","LBN local provenance and audit freshness check");put("created_at",System.currentTimeMillis())});writeDb.setTransactionSuccessful()}finally{writeDb.endTransaction()}
-        return report
+        return completeReport
+    }
+
+
+    data class NoteCouncilBatchRecord(val index:Int,val firstOutput:String?,val secondOutput:String?)
+
+    private fun createNoteCouncilTable(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE note_council_batches (id INTEGER PRIMARY KEY AUTOINCREMENT,document_id INTEGER NOT NULL REFERENCES notes_documents(id) ON DELETE CASCADE,batch_index INTEGER NOT NULL,state TEXT NOT NULL,first_output_json TEXT,second_output_json TEXT,error TEXT,updated_at INTEGER NOT NULL,UNIQUE(document_id,batch_index))")
+        db.execSQL("CREATE INDEX note_council_document_order ON note_council_batches(document_id,batch_index)")
+    }
+
+    fun prepareNoteCouncil(sessionId:Long,batches:List<NoteAuditBatch>,forceFresh:Boolean=false){
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            val doc=db.rawQuery("SELECT id FROM notes_documents WHERE session_id=? AND state='NOTES_READY'",arrayOf(sessionId.toString())).use{if(it.moveToFirst())it.getLong(0) else null}?:error("Generate notes before running the model council.")
+            val existing=db.rawQuery("SELECT batch_index FROM note_council_batches WHERE document_id=? ORDER BY batch_index",arrayOf(doc.toString())).use{c->buildList{while(c.moveToNext())add(c.getInt(0))}}
+            if(existing!=batches.map{it.index}||forceFresh){
+                db.delete("note_council_batches","document_id=?",arrayOf(doc.toString()))
+                batches.forEach{batch->db.insertOrThrow("note_council_batches",null,ContentValues().apply{put("document_id",doc);put("batch_index",batch.index);put("state","PENDING");put("updated_at",System.currentTimeMillis())})}
+            }
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+
+    fun noteCouncilBatches(sessionId:Long):List<NoteCouncilBatchRecord> =
+        readableDatabase.rawQuery("SELECT c.batch_index,c.first_output_json,c.second_output_json FROM note_council_batches c JOIN notes_documents d ON d.id=c.document_id WHERE d.session_id=? ORDER BY c.batch_index",arrayOf(sessionId.toString())).use{c->
+            buildList{while(c.moveToNext())add(NoteCouncilBatchRecord(c.getInt(0),if(c.isNull(1))null else c.getString(1),if(c.isNull(2))null else c.getString(2)))}
+        }
+
+    fun markNoteCouncilBatchRunning(sessionId:Long,index:Int){
+        val values=ContentValues().apply{put("state","RUNNING");putNull("error");put("updated_at",System.currentTimeMillis())}
+        check(writableDatabase.update("note_council_batches",values,"batch_index=? AND document_id=(SELECT id FROM notes_documents WHERE session_id=?)",arrayOf(index.toString(),sessionId.toString()))==1)
+    }
+
+    fun completeNoteCouncilReview(sessionId:Long,index:Int,reviewer:String,output:String){
+        require(reviewer==NoteCouncilPipeline.REVIEWER_FIDELITY||reviewer==NoteCouncilPipeline.REVIEWER_CRITICAL)
+        val values=ContentValues().apply{
+            put(if(reviewer==NoteCouncilPipeline.REVIEWER_FIDELITY)"first_output_json" else "second_output_json",output)
+            put("updated_at",System.currentTimeMillis());putNull("error")
+        }
+        val db=writableDatabase
+        check(db.update("note_council_batches",values,"batch_index=? AND document_id=(SELECT id FROM notes_documents WHERE session_id=?)",arrayOf(index.toString(),sessionId.toString()))==1)
+        db.execSQL("UPDATE note_council_batches SET state=CASE WHEN first_output_json IS NOT NULL AND second_output_json IS NOT NULL THEN 'COMPLETE' ELSE 'RUNNING' END WHERE batch_index=? AND document_id=(SELECT id FROM notes_documents WHERE session_id=?)",arrayOf(index,sessionId))
+    }
+
+    fun failNoteCouncilBatch(sessionId:Long,index:Int,error:String?){
+        writableDatabase.update("note_council_batches",ContentValues().apply{put("state","FAILED");put("error",error?.take(500));put("updated_at",System.currentTimeMillis())},"batch_index=? AND document_id=(SELECT id FROM notes_documents WHERE session_id=?)",arrayOf(index.toString(),sessionId.toString()))
+    }
+
+    fun saveNoteCouncilReport(sessionId:Long,markdown:String){
+        val doc=readableDatabase.rawQuery("SELECT id FROM notes_documents WHERE session_id=? AND state='NOTES_READY'",arrayOf(sessionId.toString())).use{if(it.moveToFirst())it.getLong(0) else null}?:error("Notes document is not ready.")
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            db.delete("verification_records","document_id=? AND scope='MODEL_COUNCIL'",arrayOf(doc.toString()))
+            db.insertOrThrow("verification_records",null,ContentValues().apply{put("document_id",doc);put("scope","MODEL_COUNCIL");put("status","REVIEWED");put("findings_json",org.json.JSONObject().put("markdown",markdown).toString());put("verifier","Two isolated local LiteRT-LM review passes");put("created_at",System.currentTimeMillis())})
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+
+    fun noteCouncilReportMarkdown(sessionId:Long):String?{
+        val json=readableDatabase.rawQuery("SELECT findings_json FROM verification_records v JOIN notes_documents d ON d.id=v.document_id WHERE d.session_id=? AND v.scope='MODEL_COUNCIL' ORDER BY v.created_at DESC LIMIT 1",arrayOf(sessionId.toString())).use{if(it.moveToFirst())it.getString(0) else null}?:return null
+        return org.json.JSONObject(json).optString("markdown").takeIf{it.isNotBlank()}
     }
 
     fun noteSectionsJson(sessionId: Long): String? =
@@ -753,7 +818,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
             val document = ContentValues().apply { put("content_markdown", markdown); put("updated_at", System.currentTimeMillis()) }
             database.update("notes_documents", document, "id=?", arrayOf(documentId.toString()))
             database.delete("note_audit_batches", "document_id=?", arrayOf(documentId.toString()))
-            database.delete("verification_records", "document_id=? AND scope IN ('SEMANTIC_OMISSION','FINAL_REVIEW')", arrayOf(documentId.toString()))
+            database.delete("verification_records", "document_id=? AND scope IN ('SEMANTIC_OMISSION','FINAL_REVIEW','MODEL_COUNCIL')", arrayOf(documentId.toString()))
             database.setTransactionSuccessful()
             return true
         } finally { database.endTransaction() }
