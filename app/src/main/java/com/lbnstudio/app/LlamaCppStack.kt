@@ -16,6 +16,7 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal class LlamaCppNative {
@@ -28,6 +29,31 @@ object LlamaCppRuntime {
     const val RUNTIME_VERSION="llama.cpp a7309679"
     suspend fun validate(file:File):String=generate(file,"You are a local model readiness checker.","Reply with exactly: LBN_LLAMA_READY",2048,48)
         .also{check(it.contains("LBN_LLAMA_READY")){"Readiness phrase not returned: "+it.take(160)}}
+    suspend fun generateBatches(
+        file:File,
+        prompts:List<Pair<Int,String>>,
+        onStarted:suspend(Int)->Unit,
+        onCompleted:suspend(Int,String)->Unit,
+        context:Int=4096,
+        maxTokens:Int=2048
+    )=withContext(Dispatchers.IO){
+        require(file.isFile&&file.canRead()){"GGUF model is missing or unreadable."}
+        val native=LlamaCppNative()
+        val handle=native.nativeCreate(file.absolutePath,context.coerceIn(512,32768),4)
+        check(handle!=0L){"llama.cpp could not create a model session."}
+        try {
+            for((index,prompt) in prompts){
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                onStarted(index)
+                val response=native.nativeGenerate(handle,
+                    "You are LBN Studio's private offline lecture-notes engine. Use only supplied source material.",
+                    prompt,maxTokens.coerceIn(1,8192))
+                check(response.isNotBlank()){"The llama.cpp notes model returned an empty batch."}
+                onCompleted(index,response)
+            }
+        } finally { native.nativeClose(handle) }
+    }
+
     suspend fun generate(file:File,system:String,prompt:String,context:Int=4096,maxTokens:Int=1024):String=withContext(Dispatchers.IO){
         require(file.isFile&&file.canRead()){"GGUF model is missing or unreadable."}
         val native=LlamaCppNative();val handle=native.nativeCreate(file.absolutePath,context.coerceIn(512,32768),4)

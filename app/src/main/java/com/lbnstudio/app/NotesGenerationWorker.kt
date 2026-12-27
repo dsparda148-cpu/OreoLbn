@@ -22,26 +22,26 @@ class NotesGenerationWorker(appContext: Context, params: WorkerParameters) :
         var activeBatch = -1
         var generationStarted = false
         return try {
-            val modelFiles = NotesModelFiles(applicationContext)
-            check(modelFiles.isReady()) { "Import an offline notes model first." }
+            val assignment = NotesRuntimeSelection(applicationContext).assignmentForSession(sessionId)
             val units = database.transcriptStructure(sessionId)
             check(units.isNotEmpty()) { "Build transcript structure before generating notes." }
             val batches = NoteGenerationPipeline.createBatches(units)
             check(batches.isNotEmpty()) { "No source blocks are available for note generation." }
             database.prepareNoteGeneration(sessionId, batches)
             database.updateJobState(sessionId, "NOTES_GENERATING")
+            setForeground(foregroundInfo("Preparing ${assignment.kind.id} notes engine"))
             setForeground(foregroundInfo("Preparing local notes engine"))
 
             val records = database.noteGenerationBatches(sessionId).associateBy { it.index }
             val pending = batches.filter { records[it.index]?.state != "COMPLETE" }
             val prompts = pending.map { it.index to NoteGenerationPipeline.prompt(it) }
-            LiteRtNotesRuntime.generateBatches(
-                applicationContext, modelFiles.modelFile, prompts,
+            NotesRuntimeRouter.generateBatches(
+                applicationContext, assignment, prompts,
                 onStarted = { index ->
                     activeBatch = index
                     generationStarted = true
                     database.markNoteBatchRunning(sessionId, index)
-                    setForeground(foregroundInfo("Generating notes · batch ${index + 1} of ${batches.size}"))
+                    setForeground(foregroundInfo("Generating ${assignment.kind.id} notes · batch ${index + 1} of ${batches.size}"))
                     if (isStopped) throw CancellationException("Notes generation was stopped.")
                 },
                 onCompleted = { index, raw ->

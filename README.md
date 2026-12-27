@@ -2,7 +2,17 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 2.3.0
+## Current foundation — 2.4.0
+
+- Adds a common local notes-runtime router with selectable LiteRT-LM and llama.cpp backends.
+- Connects GGUF/llama.cpp to the real detailed-notes generation worker; the model is loaded once per batch sequence and released afterward.
+- Adds explicit in-app runtime selection. llama.cpp can only be selected after its smoke test passes for the exact installed GGUF SHA-256.
+- Freezes runtime identity and model fingerprint per lecture-generation run. Paused/failed jobs cannot silently resume with a different runtime or replaced model.
+- LiteRT-LM remains the established default. Audit, correction and council stages remain on their existing LiteRT-LM paths until separately adapted and validated.
+- No automatic runtime fallback, cloud processing, model downloads or telemetry.
+- Runtime switching is a new-run choice; it never changes a job already in progress.
+
+## Previous foundation — 2.3.0
 
 - Pins upstream llama.cpp as a source submodule and adds native Android CMake/JNI CPU inference for GGUF.
 - Adds private GGUF import, header/version screening, SHA-256 fingerprinting and atomic replacement.

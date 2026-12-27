@@ -131,6 +131,23 @@ class MainActivity : Activity() {
         @JavascriptInterface fun isNotesModelReady(): Boolean =
             NotesModelFiles(this@MainActivity).isReady()
 
+        @JavascriptInterface fun getNotesRuntimeJson():String {
+            val selection=NotesRuntimeSelection(this@MainActivity)
+            return JSONObject().put("selected",selection.selectedKind().id)
+                .put("litertReady",selection.isReady(NotesRuntimeKind.LITERT_LM))
+                .put("llamaReady",selection.isReady(NotesRuntimeKind.LLAMA_CPP)).toString()
+        }
+
+        @JavascriptInterface fun setNotesRuntime(runtimeId:String):Boolean = try {
+            val kind=NotesRuntimeKind.fromId(runtimeId)
+            require(kind.id==runtimeId) { "Unknown notes runtime." }
+            NotesRuntimeSelection(this@MainActivity).setSelectedKind(kind)
+            true
+        } catch(error:Exception) {
+            runOnUiThread { notice(error.message ?: "Could not select notes runtime.") }
+            false
+        }
+
         @JavascriptInterface fun installGgufModel() {
             runOnUiThread {
                 val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type="application/octet-stream" }
@@ -292,11 +309,13 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface fun generateNotes(id: Long) {
-            if (!NotesModelFiles(this@MainActivity).isReady()) {
-                runOnUiThread { notice("Import an offline notes model first.") }
+            val state = db.jobState(id)
+            try {
+                NotesRuntimeSelection(this@MainActivity).freezeForSession(id,freshRun=state=="NOTES_READY")
+            } catch(error:Exception) {
+                runOnUiThread { notice(error.message ?: "Selected notes runtime is not ready.") }
                 return
             }
-            val state = db.jobState(id)
             if (state != "STRUCTURE_READY" && state != "NOTES_FAILED" && state != "NOTES_PAUSED" && state != "NOTES_READY" && state != "NOTES_AUDIT_FAILED" && state != "NOTES_AUDIT_PAUSED") {
                 runOnUiThread { notice("Build transcript structure before generating notes.") }
                 return
@@ -747,6 +766,7 @@ class MainActivity : Activity() {
                 web.evaluateJavascript("window.renderModelStatus && window.renderModelStatus(" + WhisperModelFiles(this@MainActivity).isReady() + ")", null)
                 web.evaluateJavascript("window.renderNotesModelStatus && window.renderNotesModelStatus(" + NotesModelFiles(this@MainActivity).isReady() + ")", null)
                 web.evaluateJavascript("window.renderGgufModelStatus && window.renderGgufModelStatus(" + GgufModelFiles(this@MainActivity).isReady() + ")", null)
+                web.evaluateJavascript("window.refreshNotesRuntime && window.refreshNotesRuntime()", null)
             }
         }
     }
