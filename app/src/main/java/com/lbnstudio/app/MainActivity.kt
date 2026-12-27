@@ -172,12 +172,12 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun viewStructure(id: Long) {
             io.execute {
-                val content = db.transcriptStructure(id).joinToString("\\n\\n") { unit ->
+                val content = db.transcriptStructure(id).joinToString("\n\n") { unit ->
                     val sources = unit.sourceChunkIds.joinToString(",")
                     "[Block ${unit.ordinal + 1} | Audio ${unit.audioPartPosition} | " +
                         "${unit.startMs}–${unit.endMs} ms | source chunks: $sources]" +
                         (if (unit.flags.isEmpty()) "" else " [${unit.flags.joinToString()}]") +
-                        "\\n" + unit.text
+                        "\n" + unit.text
                 }
                 runOnUiThread {
                     web.evaluateJavascript("window.renderStructure && window.renderStructure(" + JSONObject.quote(content) + ")", null)
