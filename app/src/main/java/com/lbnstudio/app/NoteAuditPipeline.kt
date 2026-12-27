@@ -3,9 +3,12 @@ package com.lbnstudio.app
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class NoteAuditMappedSection(
+    val heading: String, val content: String, val linkedSourceBlocks: List<Pair<Int, String>>
+)
 data class NoteAuditSourceBlock(
     val blockId: Int, val audioPartPosition: Int, val startMs: Long, val endMs: Long,
-    val transcript: String, val mappedNotes: List<String>
+    val transcript: String, val mappedNotes: List<NoteAuditMappedSection>
 )
 data class NoteAuditBatch(val index: Int, val blocks: List<NoteAuditSourceBlock>) {
     val sourceBlockIds: List<Int> get() = blocks.map { it.blockId }
@@ -26,7 +29,7 @@ object NoteAuditPipeline {
         var current = mutableListOf<NoteAuditSourceBlock>()
         var size = 0
         blocks.sortedBy { it.blockId }.forEach { block ->
-            val cost = block.transcript.length + block.mappedNotes.sumOf { it.length } + 300
+            val cost = block.transcript.length + block.mappedNotes.sumOf { section -> section.content.length + section.linkedSourceBlocks.sumOf { it.second.length } } + 300
             if (current.isNotEmpty() && size + cost > MAX_BATCH_CHARS) {
                 batches += NoteAuditBatch(batches.size, current.toList())
                 current = mutableListOf()
@@ -61,9 +64,15 @@ object NoteAuditPipeline {
             appendLine(block.transcript)
             appendLine("MAPPED GENERATED NOTES:")
             if (block.mappedNotes.isEmpty()) appendLine("[NO NOTE SECTION IS LINKED TO THIS BLOCK]")
-            else block.mappedNotes.forEachIndexed { i, note ->
-                appendLine("[NOTE SECTION ${i + 1}]")
-                appendLine(note)
+            else block.mappedNotes.forEachIndexed { i, section ->
+                appendLine("[NOTE SECTION ${i + 1}: ${section.heading}]")
+                appendLine("ALL TRANSCRIPT BLOCKS LINKED TO THIS NOTE SECTION (use this shared context when judging unsupported additions):")
+                section.linkedSourceBlocks.forEach { (id, source) ->
+                    appendLine("LINKED_SOURCE_BLOCK_ID: $id")
+                    appendLine(source)
+                }
+                appendLine("NOTE SECTION CONTENT:")
+                appendLine(section.content)
             }
         }
     }

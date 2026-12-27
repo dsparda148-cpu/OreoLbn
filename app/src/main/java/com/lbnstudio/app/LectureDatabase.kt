@@ -609,12 +609,19 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 }
             }
         }
-        return transcriptStructure(sessionId).map { unit ->
+        val units = transcriptStructure(sessionId)
+        return units.map { unit ->
             val structureId = structureIds[unit.ordinal + 1]
             val mapped = sectionRows.filter {
                 structureId != null && structureId in it.third &&
                     it.first !in setOf("Key Points", "Active Recall", "Claims or passages requiring review")
-            }.map { "### ${it.first}\n${it.second}" }
+            }.map { section ->
+                val linkedSources = units.filter { linked ->
+                    val linkedDbId = structureIds[linked.ordinal + 1]
+                    linkedDbId != null && linkedDbId in section.third
+                }.map { linked -> (linked.ordinal + 1) to linked.text }
+                NoteAuditMappedSection(section.first, section.second, linkedSources)
+            }
             NoteAuditSourceBlock(unit.ordinal + 1, unit.audioPartPosition, unit.startMs, unit.endMs, unit.text, mapped)
         }
     }
@@ -632,8 +639,12 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 "SELECT batch_index,source_block_ids_json FROM note_audit_batches WHERE document_id=? ORDER BY batch_index",
                 arrayOf(documentId.toString())
             ).use { c -> buildList { while (c.moveToNext()) add(c.getInt(0) to c.getString(1)) } }
+            val priorSuccessfulAudit = db.rawQuery(
+                "SELECT 1 FROM verification_records WHERE document_id=? AND scope='SEMANTIC_OMISSION' LIMIT 1",
+                arrayOf(documentId.toString())
+            ).use { it.moveToFirst() }
             val expected = batches.map { it.index to org.json.JSONArray(it.sourceBlockIds).toString() }
-            if (existing != expected) {
+            if (existing != expected || priorSuccessfulAudit) {
                 db.delete("note_audit_batches", "document_id=?", arrayOf(documentId.toString()))
                 batches.forEach { batch ->
                     val values = ContentValues().apply {
