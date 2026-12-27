@@ -2,7 +2,7 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 1.7.0
+## Current foundation — 1.8.0
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
@@ -30,6 +30,15 @@ Private, local-first Android application for comprehensive Lecture-Based Notes (
 - Strict JSON response validation rejects missing/unknown source IDs and sections that fail to map every source block.
 - Generated notes include detailed sections, Key Points, Active Recall Q&A, and flagged uncertainties; SQLite coverage records map every source block to a note section.
 - Unit tests cover overlap de-duplication, source mapping, block ordering/splitting, invalid timing, notes batch preservation, required output sections and incomplete-coverage rejection.
+
+## Revision intelligence and source traceability — 1.8.0
+- Adds a section-level evidence viewer showing the exact stored transcript-structure passages linked to each note section, including audio-part position, source time range and originating chunk IDs.
+- Adds chronological revision history for manual edits, accepted AI proposals and restores; both before and after text remain available.
+- Any saved revision can be restored to either its before or after state. A restore is recorded as a new revision rather than overwriting history.
+- Manual edits, accepted corrections and restores mark outstanding proposals stale and invalidate semantic-audit/final-review records.
+- Adds a final verification and provenance export containing the latest semantic omission audit, section-by-section transcript evidence and complete revision ledger.
+- The final report is blocked when the latest semantic audit predates any recorded note revision; rerun the local omission audit after edits before exporting.
+- This is a traceability and freshness record, not proof of factual correctness or a guarantee that the local model detected every omission.
 
 ## AI-assisted correction review — 1.7.0
 - Adds local LiteRT-LM correction proposals driven by the latest semantic omission audit.

@@ -635,11 +635,75 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 }.trim()}
                 database.update("notes_documents",ContentValues().apply{put("content_markdown",markdown);put("updated_at",System.currentTimeMillis())},"id=?",arrayOf(doc))
                 database.delete("note_audit_batches","document_id=?",arrayOf(doc))
-                database.delete("verification_records","document_id=? AND scope='SEMANTIC_OMISSION'",arrayOf(doc))
+                database.delete("verification_records","document_id=? AND scope IN ('SEMANTIC_OMISSION','FINAL_REVIEW')",arrayOf(doc))
             }
-            database.update("note_correction_proposals",ContentValues().apply{put("status",if(accept)"ACCEPTED" else "REJECTED");put("reviewed_at",System.currentTimeMillis())},"id=?",arrayOf(proposalId))
+            val reviewedAt=System.currentTimeMillis()
+            database.update("note_correction_proposals",ContentValues().apply{put("status",if(accept)"ACCEPTED" else "REJECTED");put("reviewed_at",reviewedAt)},"id=?",arrayOf(proposalId))
+            if(accept)database.update("note_correction_proposals",ContentValues().apply{put("status","STALE");put("reviewed_at",reviewedAt)},"document_id=? AND section_ordinal=? AND status='PENDING' AND id!=?",arrayOf(doc,ordinal,proposalId.toString()))
             database.setTransactionSuccessful();return true
         }finally{database.endTransaction()}
+    }
+
+
+    fun noteRevisionHistoryJson(sessionId: Long, ordinal: Int): String {
+        val rows=org.json.JSONArray()
+        readableDatabase.rawQuery("SELECT r.id,r.source,r.old_heading,r.old_content,r.new_heading,r.new_content,r.created_at FROM note_section_revisions r JOIN notes_documents d ON d.id=r.document_id WHERE d.session_id=? AND r.section_ordinal=? ORDER BY r.created_at,r.id",arrayOf(sessionId.toString(),ordinal.toString())).use { c ->
+            while(c.moveToNext()) rows.put(org.json.JSONObject().put("id",c.getLong(0)).put("source",c.getString(1)).put("oldHeading",c.getString(2)).put("oldContent",c.getString(3)).put("newHeading",c.getString(4)).put("newContent",c.getString(5)).put("createdAt",c.getLong(6)))
+        }
+        return rows.toString()
+    }
+    fun noteSectionTraceabilityMarkdown(sessionId: Long, ordinal: Int): String {
+        val section=readableDatabase.rawQuery("SELECT heading,source_structure_ids_json FROM note_sections ns JOIN notes_documents nd ON nd.id=ns.document_id WHERE nd.session_id=? AND ns.ordinal=? AND nd.state='NOTES_READY'",arrayOf(sessionId.toString(),ordinal.toString())).use { c -> if(c.moveToFirst()) c.getString(0) to org.json.JSONArray(c.getString(1)) else null } ?: return "No note section or source mapping is available."
+        val ids=(0 until section.second.length()).map{section.second.getLong(it)}.toSet()
+        val evidence=readableDatabase.rawQuery("SELECT id,ordinal,text,audio_part_position,start_ms,end_ms,source_chunk_ids_json FROM transcript_structure WHERE session_id=? ORDER BY ordinal",arrayOf(sessionId.toString())).use { c ->
+            buildList { while(c.moveToNext()) if(c.getLong(0) in ids) {
+                val chunks=org.json.JSONArray(c.getString(6))
+                add(NoteSourcePassage(c.getInt(1)+1,c.getInt(3),c.getLong(4),c.getLong(5),(0 until chunks.length()).map{chunks.getLong(it)},c.getString(2)))
+            }}
+        }
+        return NoteRevisionPipeline.sourceMarkdown(section.first,evidence)
+    }
+    private fun allNoteRevisions(sessionId: Long): List<NoteRevisionEvidence> =
+        readableDatabase.rawQuery("SELECT r.id,r.source,r.old_heading,r.old_content,r.new_heading,r.new_content,r.created_at FROM note_section_revisions r JOIN notes_documents d ON d.id=r.document_id WHERE d.session_id=? ORDER BY r.created_at,r.id",arrayOf(sessionId.toString())).use { c ->
+            buildList { while(c.moveToNext()) add(NoteRevisionEvidence(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getString(5),c.getLong(6))) }
+        }
+    fun restoreNoteRevision(sessionId: Long, revisionId: Long, targetSide: Int): Boolean {
+        require(targetSide==0||targetSide==1){"Unknown revision target."}
+        val db=writableDatabase;db.beginTransaction()
+        try {
+            val row=db.rawQuery("SELECT r.document_id,r.section_ordinal,r.old_heading,r.old_content,r.new_heading,r.new_content FROM note_section_revisions r JOIN notes_documents d ON d.id=r.document_id WHERE r.id=? AND d.session_id=? AND d.state='NOTES_READY'",arrayOf(revisionId.toString(),sessionId.toString())).use{c->if(c.moveToFirst())listOf(c.getLong(0),c.getInt(1),c.getString(2),c.getString(3),c.getString(4),c.getString(5)) else null}?:return false
+            val doc=row[0] as Long;val ordinal=row[1] as Int
+            val targetHeading=if(targetSide==0)row[2] as String else row[4] as String
+            val targetContent=if(targetSide==0)row[3] as String else row[5] as String
+            val current=db.rawQuery("SELECT heading,content FROM note_sections WHERE document_id=? AND ordinal=?",arrayOf(doc.toString(),ordinal.toString())).use{c->if(c.moveToFirst())c.getString(0) to c.getString(1) else null}?:return false
+            if(current.first==targetHeading&&current.second==targetContent)return false
+            val now=System.currentTimeMillis()
+            db.insertOrThrow("note_section_revisions",null,ContentValues().apply{put("document_id",doc);put("section_ordinal",ordinal);put("source","REVISION_RESTORE");put("old_heading",current.first);put("old_content",current.second);put("new_heading",targetHeading);put("new_content",targetContent);put("created_at",now)})
+            check(db.update("note_sections",ContentValues().apply{put("heading",targetHeading);put("content",targetContent)},"document_id=? AND ordinal=?",arrayOf(doc.toString(),ordinal.toString()))==1)
+            val markdown=db.rawQuery("SELECT heading,content FROM note_sections WHERE document_id=? ORDER BY ordinal",arrayOf(doc.toString())).use{c->buildString{appendLine("# Complete Lecture Notes");appendLine();while(c.moveToNext()){appendLine("## "+c.getString(0));appendLine();appendLine(c.getString(1));appendLine()}}.trim()}
+            db.update("notes_documents",ContentValues().apply{put("content_markdown",markdown);put("updated_at",now)},"id=?",arrayOf(doc.toString()))
+            db.delete("note_audit_batches","document_id=?",arrayOf(doc.toString()))
+            db.delete("verification_records","document_id=? AND scope IN ('SEMANTIC_OMISSION','FINAL_REVIEW')",arrayOf(doc.toString()))
+            db.update("note_correction_proposals",ContentValues().apply{put("status","STALE");put("reviewed_at",now)},"document_id=? AND status='PENDING'",arrayOf(doc.toString()))
+            db.setTransactionSuccessful();return true
+        } finally { db.endTransaction() }
+    }
+    fun finalVerificationReportMarkdown(sessionId: Long, title: String): String? {
+        val audit=readableDatabase.rawQuery("SELECT findings_json,created_at FROM verification_records vr JOIN notes_documents nd ON nd.id=vr.document_id WHERE nd.session_id=? AND vr.scope='SEMANTIC_OMISSION' ORDER BY vr.created_at DESC LIMIT 1",arrayOf(sessionId.toString())).use{c->if(c.moveToFirst())c.getString(0) to c.getLong(1) else null}?:return null
+        val latestRevisionAt=readableDatabase.rawQuery("SELECT COALESCE(MAX(r.created_at),0) FROM note_section_revisions r JOIN notes_documents d ON d.id=r.document_id WHERE d.session_id=?",arrayOf(sessionId.toString())).use{if(it.moveToFirst())it.getLong(0) else 0L}
+        if(audit.second<latestRevisionAt)return null
+        val sectionRows=readableDatabase.rawQuery("SELECT ns.heading,ns.source_structure_ids_json FROM note_sections ns JOIN notes_documents nd ON nd.id=ns.document_id WHERE nd.session_id=? AND nd.state='NOTES_READY' ORDER BY ns.ordinal",arrayOf(sessionId.toString())).use{c->buildList{while(c.moveToNext()){val ids=org.json.JSONArray(c.getString(1));add(c.getString(0) to (0 until ids.length()).map{ids.getLong(it)}.toSet())}}}
+        val structure=readableDatabase.rawQuery("SELECT id,ordinal,text,audio_part_position,start_ms,end_ms,source_chunk_ids_json FROM transcript_structure WHERE session_id=? ORDER BY ordinal",arrayOf(sessionId.toString())).use{c->buildList{while(c.moveToNext()){val chunks=org.json.JSONArray(c.getString(6));add(c.getLong(0) to NoteSourcePassage(c.getInt(1)+1,c.getInt(3),c.getLong(4),c.getLong(5),(0 until chunks.length()).map{chunks.getLong(it)},c.getString(2)))}}}
+        val sections=sectionRows.map{(heading,ids)->heading to structure.filter{it.first in ids}.map{it.second}}
+        val arr=org.json.JSONArray(audit.first)
+        val findings=(0 until arr.length()).map{i->val x=arr.getJSONObject(i);fun strings(k:String):List<String>{val a=x.getJSONArray(k);return (0 until a.length()).map{a.getString(it)}};NoteAuditFinding(x.getInt("block_id"),x.getString("status"),strings("missing_details"),strings("unsupported_claims"),x.getString("rationale"))}
+        val revisions=allNoteRevisions(sessionId)
+        val report=NoteRevisionPipeline.finalReport(title,NoteAuditPipeline.report(findings),audit.second,latestRevisionAt,sections,revisions)
+        val documentId=readableDatabase.rawQuery("SELECT id FROM notes_documents WHERE session_id=?",arrayOf(sessionId.toString())).use{if(it.moveToFirst())it.getLong(0) else null}?:return null
+        val counts=org.json.JSONObject().put("sections",sectionRows.size).put("source_blocks",structure.size).put("revisions",revisions.size).put("audit_created_at",audit.second).put("latest_revision_at",latestRevisionAt)
+        val writeDb=writableDatabase;writeDb.beginTransaction()
+        try{writeDb.delete("verification_records","document_id=? AND scope='FINAL_REVIEW'",arrayOf(documentId.toString()));writeDb.insertOrThrow("verification_records",null,ContentValues().apply{put("document_id",documentId);put("scope","FINAL_REVIEW");put("status","CURRENT");put("findings_json",counts.toString());put("verifier","LBN local provenance and audit freshness check");put("created_at",System.currentTimeMillis())});writeDb.setTransactionSuccessful()}finally{writeDb.endTransaction()}
+        return report
     }
 
     fun noteSectionsJson(sessionId: Long): String? =
@@ -669,6 +733,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 put("document_id",documentId);put("section_ordinal",ordinal);put("source","MANUAL_EDIT")
                 put("old_heading",current.first);put("old_content",current.second);put("new_heading",cleanHeading);put("new_content",content);put("created_at",System.currentTimeMillis())
             })
+            if(current.first!=cleanHeading||current.second!=content)database.update("note_correction_proposals",ContentValues().apply{put("status","STALE");put("reviewed_at",System.currentTimeMillis())},"document_id=? AND section_ordinal=? AND status='PENDING'",arrayOf(documentId.toString(),ordinal.toString()))
             val values = ContentValues().apply { put("heading", cleanHeading); put("content", content) }
             if (database.update("note_sections", values, "document_id=? AND ordinal=?",
                     arrayOf(documentId.toString(), ordinal.toString())) != 1) return false
@@ -688,7 +753,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
             val document = ContentValues().apply { put("content_markdown", markdown); put("updated_at", System.currentTimeMillis()) }
             database.update("notes_documents", document, "id=?", arrayOf(documentId.toString()))
             database.delete("note_audit_batches", "document_id=?", arrayOf(documentId.toString()))
-            database.delete("verification_records", "document_id=? AND scope='SEMANTIC_OMISSION'", arrayOf(documentId.toString()))
+            database.delete("verification_records", "document_id=? AND scope IN ('SEMANTIC_OMISSION','FINAL_REVIEW')", arrayOf(documentId.toString()))
             database.setTransactionSuccessful()
             return true
         } finally { database.endTransaction() }

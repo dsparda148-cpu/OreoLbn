@@ -318,6 +318,38 @@ class MainActivity : Activity() {
             }
         }
 
+
+        @JavascriptInterface fun viewNoteEvidence(id: Long) {
+            io.execute { val sections=db.noteSectionsJson(id);runOnUiThread {
+                if(sections==null)notice("No completed note sections are available.")
+                else web.evaluateJavascript("window.renderNoteEvidence && window.renderNoteEvidence("+JSONObject.quote(sections)+","+id+")",null)
+            }}
+        }
+        @JavascriptInterface fun viewNoteRevisionHistory(id: Long,ordinal: Int) {
+            io.execute { val history=db.noteRevisionHistoryJson(id,ordinal);runOnUiThread {
+                web.evaluateJavascript("window.renderRevisionHistory && window.renderRevisionHistory("+JSONObject.quote(history)+","+ordinal+")",null)
+            }}
+        }
+        @JavascriptInterface fun viewNoteSourceEvidence(id: Long,ordinal: Int) {
+            io.execute { val evidence=db.noteSectionTraceabilityMarkdown(id,ordinal);runOnUiThread {
+                web.evaluateJavascript("window.renderSourceEvidence && window.renderSourceEvidence("+JSONObject.quote(evidence)+")",null)
+            }}
+        }
+        @JavascriptInterface fun restoreNoteRevision(id: Long,revisionId: Long,targetSide: Int) {
+            io.execute { try { val restored=db.restoreNoteRevision(id,revisionId,targetSide);runOnUiThread {
+                notice(if(restored)"Revision restored as a new reversible change. The old audit was invalidated; rerun it." else "That revision is unavailable or already matches the current section.")
+                viewNoteEvidence(id);refreshSessions()
+            }}catch(error:Exception){runOnUiThread{notice(error.message?:"Could not restore this revision.")}}}
+        }
+        @JavascriptInterface fun exportFinalVerificationReport(id: Long) {
+            io.execute {
+                val title=db.sessions().firstOrNull{it.id==id}?.title?:"Lecture"
+                val report=db.finalVerificationReportMarkdown(id,title)
+                if(report==null){runOnUiThread{notice("Final report unavailable: rerun the omission audit after the latest note edits.")};return@execute}
+                launchExport(report.toByteArray(Charsets.UTF_8),"text/markdown",safeExportName(title)+"_Final_Verification_Provenance.md")
+            }
+        }
+
         @JavascriptInterface fun editNotes(id: Long) {
             io.execute {
                 val sections = db.noteSectionsJson(id)
