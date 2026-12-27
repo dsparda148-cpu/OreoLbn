@@ -17,7 +17,7 @@ class CouncilModelRegistry(context: Context) {
         val entries = mutableListOf<CouncilModelEntry>()
         val primary = NotesModelFiles(appContext).modelFile
         if (primary.isFile && primary.length() > 0L) {
-            entries += CouncilModelEntry("notes-primary", "Notes model", primary)
+            entries += CouncilModelEntry("notes-primary-${sha256(primary)}", "Notes model", primary)
         }
         directory.listFiles()?.filter {
             it.isFile && it.name.endsWith(MODEL_SUFFIX) && it.length() > 0L
