@@ -213,10 +213,27 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         arrayOf(sessionId.toString())
     ).use { c ->
         buildString {
+            var previousPart = -1
+            var previousEndMs = -1L
+            var previousRawText = ""
             while (c.moveToNext()) {
-                val start = timestamp(c.getLong(1)); val end = timestamp(c.getLong(2)); val text = c.getString(3)
-                append("[Audio ").append(c.getInt(0)).append(" | ").append(start).append(" - ").append(end).append("]")
-                appendLine(); appendLine(text); appendLine()
+                val part = c.getInt(0)
+                val startMs = c.getLong(1)
+                val endMs = c.getLong(2)
+                val rawText = c.getString(3)
+                val samePart = part == previousPart
+                val windowsOverlap = samePart && previousEndMs > startMs
+                val displayText = TranscriptOverlapDeduplicator.removeRepeatedPrefix(
+                    previousRawText, rawText, windowsOverlap
+                ).text
+                append("[Audio ").append(part).append(" | ")
+                    .append(timestamp(startMs)).append(" - ").append(timestamp(endMs)).append("]")
+                appendLine()
+                if (displayText.isNotBlank()) appendLine(displayText)
+                appendLine()
+                previousPart = part
+                previousEndMs = endMs
+                previousRawText = rawText
             }
         }.trim()
     }
