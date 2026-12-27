@@ -284,10 +284,11 @@ class MainActivity : Activity() {
             val mime = pendingExportMime
             pendingExportMime = null
             pendingExportName = null
-            if (resultCode != RESULT_OK || data?.data == null || bytes == null) return
+            val destination = data?.data
+            if (resultCode != RESULT_OK || destination == null || bytes == null) return
             io.execute {
                 try {
-                    contentResolver.openOutputStream(data.data!!, "w")?.use { it.write(bytes); it.flush() }
+                    contentResolver.openOutputStream(destination, "w")?.use { it.write(bytes); it.flush() }
                         ?: throw IllegalStateException("Could not open the selected export destination.")
                     runOnUiThread { notice("Export saved successfully.") }
                 } catch (error: Exception) {

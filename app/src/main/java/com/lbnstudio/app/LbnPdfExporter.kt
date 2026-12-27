@@ -72,8 +72,8 @@ object LbnPdfExporter {
                 line.startsWith("### ") -> drawWrapped(line.removePrefix("### "), subheading, lineGap = 4f)
                 line.startsWith("- ") || line.startsWith("* ") ->
                     drawWrapped("• " + line.drop(2), body, indent = 12f)
-                else -> drawWrapped(line.replace(Regex("\\*\\*(.*?)\\*\\*"), "$1")
-                    .replace(Regex("`([^`]+)`"), "$1"), body)
+                else -> drawWrapped(line.replace(Regex("\\*\\*(.*?)\\*\\*"), "\$1")
+                    .replace(Regex("`([^`]+)`"), "\$1"), body)
             }
         }
         canvas.drawText("LBN Studio · Local export · Page $pageNumber", margin, pageHeight - 22f, footer)
