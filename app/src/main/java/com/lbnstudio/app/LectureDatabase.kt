@@ -528,6 +528,58 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
             arrayOf(sessionId.toString())
         ).use { if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null }
 
+
+    /** Deterministic mapping audit. It checks database links, not semantic completeness. */
+    fun coverageAuditMarkdown(sessionId: Long): String {
+        val rows = readableDatabase.rawQuery(
+            "SELECT ts.ordinal,ts.text,cr.status,ns.heading " +
+                "FROM transcript_structure ts " +
+                "LEFT JOIN notes_documents nd ON nd.session_id=ts.session_id AND nd.state='NOTES_READY' " +
+                "LEFT JOIN coverage_records cr ON cr.document_id=nd.id AND cr.structure_id=ts.id " +
+                "LEFT JOIN note_sections ns ON ns.id=cr.note_section_id " +
+                "WHERE ts.session_id=? ORDER BY ts.ordinal",
+            arrayOf(sessionId.toString())
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) add(Triple(c.getInt(0) + 1, c.getString(2), c.getString(3)))
+            }
+        }
+        val covered = rows.count { it.second == "COVERED" && !it.third.isNullOrBlank() }
+        val missing = rows.filterNot { it.second == "COVERED" && !it.third.isNullOrBlank() }
+        val status = if (rows.isNotEmpty() && missing.isEmpty()) "PASS" else "REVIEW"
+        val findings = org.json.JSONArray().apply {
+            missing.forEach { put(org.json.JSONObject().put("block", it.first).put("finding", "No valid note-section mapping")) }
+        }
+        val documentId = readableDatabase.rawQuery(
+            "SELECT id FROM notes_documents WHERE session_id=?", arrayOf(sessionId.toString())
+        ).use { if (it.moveToFirst()) it.getLong(0) else null }
+        if (documentId != null) {
+            val values = ContentValues().apply {
+                put("document_id", documentId); put("scope", "STRUCTURAL_COVERAGE")
+                put("status", status); put("findings_json", findings.toString())
+                put("verifier", "LBN deterministic coverage audit")
+                put("created_at", System.currentTimeMillis())
+            }
+            writableDatabase.insertOrThrow("verification_records", null, values)
+        }
+        return buildString {
+            appendLine("# Source Coverage Audit")
+            appendLine()
+            appendLine("- Result: **$status**")
+            appendLine("- Transcript blocks: **${rows.size}**")
+            appendLine("- Blocks with a valid note-section link: **$covered**")
+            appendLine("- Blocks without a valid link: **${missing.size}**")
+            appendLine()
+            appendLine("> Scope limitation: this deterministic audit checks structural database links only. It does not compare meaning, detect paraphrase omissions, or independently verify factual accuracy.")
+            appendLine()
+            appendLine("## Block-by-block results")
+            rows.forEach { row ->
+                appendLine("- Block ${row.first}: ${if (row.second == "COVERED" && !row.third.isNullOrBlank()) "Mapped to ${row.third}" else "REVIEW — no valid mapping"}")
+            }
+            if (rows.isEmpty()) appendLine("No transcript structure blocks were found.")
+        }
+    }
+
     fun transcribedChunkCount(sessionId: Long): Int =
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM audio_chunks ch JOIN processing_jobs j ON j.id=ch.job_id WHERE j.session_id=? AND ch.state='TRANSCRIBED'",

@@ -28,6 +28,10 @@ class MainActivity : Activity() {
     private val pickerCode = 4102
     private val modelPickerCode = 4103
     private val notesModelPickerCode = 4104
+    private val exportPickerCode = 4105
+    private var pendingExportBytes: ByteArray? = null
+    private var pendingExportMime: String? = null
+    private var pendingExportName: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -231,12 +235,67 @@ class MainActivity : Activity() {
             }
         }
 
+        @JavascriptInterface fun exportNotes(id: Long, format: String) {
+            io.execute {
+                val markdown = db.notesMarkdown(id)
+                if (markdown == null) {
+                    runOnUiThread { notice("Generate complete notes before exporting them.") }
+                    return@execute
+                }
+                val session = db.sessions().firstOrNull { it.id == id }
+                val base = safeExportName(session?.title ?: "Lecture")
+                val isPdf = format.equals("pdf", true)
+                val bytes = if (isPdf) LbnPdfExporter.render(session?.title ?: "Lecture Notes", markdown)
+                    else markdown.toByteArray(Charsets.UTF_8)
+                launchExport(bytes, if (isPdf) "application/pdf" else "text/markdown",
+                    base + if (isPdf) ".pdf" else ".md")
+            }
+        }
+
+        @JavascriptInterface fun exportTranscript(id: Long) {
+            io.execute {
+                val content = db.transcriptText(id)
+                if (content.isBlank()) {
+                    runOnUiThread { notice("No transcript is available to export.") }
+                    return@execute
+                }
+                val base = safeExportName(db.sessions().firstOrNull { it.id == id }?.title ?: "Lecture")
+                launchExport(content.toByteArray(Charsets.UTF_8), "text/plain", base + "_Transcript.txt")
+            }
+        }
+
+        @JavascriptInterface fun exportCoverageAudit(id: Long) {
+            io.execute {
+                val report = db.coverageAuditMarkdown(id)
+                val base = safeExportName(db.sessions().firstOrNull { it.id == id }?.title ?: "Lecture")
+                launchExport(report.toByteArray(Charsets.UTF_8), "text/markdown", base + "_Coverage_Audit.md")
+            }
+        }
+
         @JavascriptInterface fun refresh() = refreshSessions()
     }
 
     @Deprecated("Activity Result API migration is scheduled")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == exportPickerCode) {
+            val bytes = pendingExportBytes
+            pendingExportBytes = null
+            val mime = pendingExportMime
+            pendingExportMime = null
+            pendingExportName = null
+            if (resultCode != RESULT_OK || data?.data == null || bytes == null) return
+            io.execute {
+                try {
+                    contentResolver.openOutputStream(data.data!!, "w")?.use { it.write(bytes); it.flush() }
+                        ?: throw IllegalStateException("Could not open the selected export destination.")
+                    runOnUiThread { notice("Export saved successfully.") }
+                } catch (error: Exception) {
+                    runOnUiThread { notice(error.message ?: "Export failed.") }
+                }
+            }
+            return
+        }
         if (requestCode == notesModelPickerCode) {
             if (resultCode != RESULT_OK || data?.data == null) return
             val uri = data.data!!
@@ -341,6 +400,27 @@ class MainActivity : Activity() {
                 val summary = imported.toString() + " of " + uris.size + " audio file(s) imported."
                 notice(if (failures.isEmpty()) summary else summary + " " + failures.take(3).joinToString("; "))
                 refreshSessions()
+            }
+        }
+    }
+
+    private fun safeExportName(value: String): String =
+        value.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_').take(70).ifBlank { "Lecture" }
+
+    private fun launchExport(bytes: ByteArray, mime: String, fileName: String) {
+        runOnUiThread {
+            pendingExportBytes = bytes
+            pendingExportMime = mime
+            pendingExportName = fileName
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = mime
+                putExtra(Intent.EXTRA_TITLE, fileName)
+            }
+            try { startActivityForResult(intent, exportPickerCode) }
+            catch (error: Exception) {
+                pendingExportBytes = null
+                notice(error.message ?: "No document provider is available.")
             }
         }
     }
