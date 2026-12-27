@@ -334,8 +334,9 @@ class MainActivity : Activity() {
 
 
         @JavascriptInterface fun auditNotes(id: Long) {
-            if (!NotesModelFiles(this@MainActivity).isReady()) {
-                runOnUiThread { notice("Import an offline notes model before auditing.") }
+            val selection = NotesRuntimeSelection(this@MainActivity)
+            if (!selection.isReady(selection.selectedKind())) {
+                runOnUiThread { notice("Import and validate the selected local notes model first.") }
                 return
             }
             if (db.notesMarkdown(id) == null) {
@@ -421,7 +422,8 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface fun generateCorrectionSuggestions(id: Long) {
-            if (!NotesModelFiles(this@MainActivity).isReady()) { notice("Import an offline notes model before requesting correction suggestions."); return }
+            val selection = NotesRuntimeSelection(this@MainActivity)
+            if (!selection.isReady(selection.selectedKind())) { notice("Import and validate the selected local notes model first."); return }
             io.execute {
                 try {
                     check(db.semanticAuditMarkdown(id) != null) { "Run the semantic omission audit before requesting suggestions." }
