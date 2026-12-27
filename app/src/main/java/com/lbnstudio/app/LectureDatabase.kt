@@ -611,8 +611,10 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         }
         return transcriptStructure(sessionId).map { unit ->
             val structureId = structureIds[unit.ordinal + 1]
-            val mapped = sectionRows.filter { structureId != null && structureId in it.third }
-                .map { "### ${it.first}\n${it.second}" }
+            val mapped = sectionRows.filter {
+                structureId != null && structureId in it.third &&
+                    it.first !in setOf("Key Points", "Active Recall", "Claims or passages requiring review")
+            }.map { "### ${it.first}\n${it.second}" }
             NoteAuditSourceBlock(unit.ordinal + 1, unit.audioPartPosition, unit.startMs, unit.endMs, unit.text, mapped)
         }
     }
@@ -710,7 +712,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 })
             }
         }
-        val clean = findings.all { it.status == "PRESERVED" && it.unsupportedClaims.isEmpty() }
+        val clean = findings.all { it.status == "PRESERVED" && it.missingDetails.isEmpty() && it.unsupportedClaims.isEmpty() }
         val values = ContentValues().apply {
             put("document_id", documentId); put("scope", "SEMANTIC_OMISSION")
             put("status", if (clean) "NO_ISSUES_FLAGGED" else "REVIEW_REQUIRED")

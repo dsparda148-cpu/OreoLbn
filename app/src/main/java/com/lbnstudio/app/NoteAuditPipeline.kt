@@ -109,7 +109,7 @@ object NoteAuditPipeline {
         val partial = findings.count { it.status == "PARTIAL" }
         val omitted = findings.count { it.status == "OMITTED" }
         val unsupported = findings.sumOf { it.unsupportedClaims.size }
-        val status = if (partial == 0 && omitted == 0 && unsupported == 0) "NO ISSUES FLAGGED" else "REVIEW REQUIRED"
+        val missing = findings.sumOf { it.missingDetails.size }\n        val status = if (partial == 0 && omitted == 0 && unsupported == 0 && missing == 0) "NO ISSUES FLAGGED" else "REVIEW REQUIRED"
         return buildString {
             appendLine("# Semantic Omission Audit")
             appendLine()
@@ -118,7 +118,7 @@ object NoteAuditPipeline {
             appendLine("- Preserved: **$preserved**")
             appendLine("- Partially represented: **$partial**")
             appendLine("- Omitted: **$omitted**")
-            appendLine("- Unsupported note claims flagged: **$unsupported**")
+            appendLine("- Potentially missing details flagged: **$missing**")\n            appendLine("- Unsupported note claims flagged: **$unsupported**")
             appendLine()
             appendLine("> This is a model-assisted comparison, not a guarantee of completeness or factual verification. Review flagged items against the original audio and transcript. A clean result means this model did not flag an issue; it does not prove that no omission exists.")
             appendLine()
