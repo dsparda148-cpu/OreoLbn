@@ -59,6 +59,8 @@ class CouncilModelRegistry(context: Context) {
     private fun displayName(file: File): String =
         file.nameWithoutExtension.substringBeforeLast('-').replace('-', ' ').ifBlank { "Council reviewer" }
 
+    fun fingerprint(file: File): String = sha256(file)
+
     private fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { input ->

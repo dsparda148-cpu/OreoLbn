@@ -19,7 +19,9 @@ enum class NotesRuntimeKind(val id:String) {
 enum class NotesRuntimeStage(val id:String,val promptVersion:String) {
     NOTES_GENERATION("notes_generation","notes-generation-v2"),
     SEMANTIC_AUDIT("semantic_audit","semantic-audit-v2"),
-    CORRECTION("correction","correction-v2");
+    CORRECTION("correction","correction-v2"),
+    FIDELITY_REVIEW("fidelity_review","council-fidelity-v1"),
+    SKEPTICAL_REVIEW("skeptical_review","council-skeptical-v1");
     companion object {
         fun fromId(value:String?):NotesRuntimeStage = values().firstOrNull { it.id==value }
             ?: throw IllegalStateException("Unknown frozen inference stage.")

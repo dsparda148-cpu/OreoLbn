@@ -57,8 +57,14 @@ class NotesCouncilWorker(appContext: Context, params: WorkerParameters) :
                     if (complete) null else batch.index to NoteCouncilPipeline.prompt(batch, reviewer)
                 }
                 if (prompts.isEmpty()) return
-                LiteRtNotesRuntime.generateBatches(
-                    applicationContext, model.file, prompts,
+                val stage = if (reviewer == NoteCouncilPipeline.REVIEWER_FIDELITY)
+                    NotesRuntimeStage.FIDELITY_REVIEW else NotesRuntimeStage.SKEPTICAL_REVIEW
+                val assignmentForRole = NotesRuntimeAssignment(
+                    NotesRuntimeKind.LITERT_LM, model.file,
+                    CouncilModelRegistry(applicationContext).fingerprint(model.file), stage
+                )
+                NotesRuntimeRouter.generateBatches(
+                    applicationContext, assignmentForRole, prompts,
                     onStarted = { index ->
                         activeBatch = index
                         database.markNoteCouncilBatchRunning(sessionId, index)
@@ -73,7 +79,9 @@ class NotesCouncilWorker(appContext: Context, params: WorkerParameters) :
                         NoteCouncilPipeline.parseAndValidate(raw, reviewer, batch.sourceBlockIds.toSet(), noNotes)
                         database.completeNoteCouncilReview(sessionId, index, reviewer, raw)
                         activeBatch = -1
-                    }
+                    },
+                    stage = stage,
+                    sessionId = sessionId
                 )
             }
 
