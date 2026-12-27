@@ -134,12 +134,15 @@ class MainActivity : Activity() {
         @JavascriptInterface fun getRuntimeExecutionLedgerJson():String = try {
             val file=File(filesDir,"reports/runtime-execution.jsonl")
             val entries=JSONArray()
-            if(file.isFile) file.useLines { lines ->
-                lines.toList().takeLast(100).forEach { line ->
-                    runCatching { entries.put(JSONObject(line)) }
-                }
+            var total=0
+            val tail=java.util.ArrayDeque<String>()
+            if(file.isFile) file.forEachLine { line ->
+                total++
+                if(tail.size>=100)tail.removeFirst()
+                tail.addLast(line)
             }
-            JSONObject().put("entries",entries).put("totalAvailable",if(file.isFile) file.useLines { it.count() } else 0).toString()
+            tail.forEach { line -> runCatching { entries.put(JSONObject(line)) } }
+            JSONObject().put("entries",entries).put("totalAvailable",total).toString()
         } catch(error:Exception) {
             JSONObject().put("entries",JSONArray()).put("error",error.message ?: "Could not read local execution log.").toString()
         }

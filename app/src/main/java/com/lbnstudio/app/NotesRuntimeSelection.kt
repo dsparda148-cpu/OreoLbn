@@ -223,12 +223,11 @@ object NotesRuntimeRouter {
                     assignment.modelFile,prompts,wrappedStarted,wrappedCompleted)
             }
         } catch(error:Throwable) {
-            activeIndex?.let { index ->
-                LocalInferenceLedger.record(context,sessionId,stage,assignment,
-                    if(error is kotlinx.coroutines.CancellationException) "CANCELLED" else "FAILED",
-                    index,promptSize,0,(SystemClock.elapsedRealtime()-startedAt).coerceAtLeast(0L),
-                    error.javaClass.simpleName)
-            }
+            val index=activeIndex ?: -1
+            LocalInferenceLedger.record(context,sessionId,stage,assignment,
+                if(error is kotlinx.coroutines.CancellationException) "CANCELLED" else if(index<0) "RUNTIME_FAILED" else "FAILED",
+                index,promptSize,0,if(startedAt==0L) 0L else (SystemClock.elapsedRealtime()-startedAt).coerceAtLeast(0L),
+                error.javaClass.simpleName)
             throw error
         }
     }
