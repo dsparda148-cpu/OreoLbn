@@ -25,6 +25,13 @@ class NoteCouncilPipelineTest {
   try{NoteCouncilPipeline.parseAndValidate(raw(),NoteCouncilPipeline.REVIEWER_FIDELITY,setOf(1),setOf(1));org.junit.Assert.fail("Expected missing source flag")}
   catch(expected:IllegalArgumentException){assertTrue(expected.message!!.contains("without mapped notes"))}
  }
+ @Test fun reportRecordsTheTwoActualModelNames(){
+  val a=NoteCouncilPipeline.parseAndValidate(raw(),NoteCouncilPipeline.REVIEWER_FIDELITY,setOf(1))
+  val b=NoteCouncilPipeline.parseAndValidate(raw(),NoteCouncilPipeline.REVIEWER_CRITICAL,setOf(1))
+  val report=NoteCouncilPipeline.report(listOf(a to b),"Fidelity-7B","Skeptic-3B")
+  assertTrue(report.contains("Fidelity-7B"));assertTrue(report.contains("Skeptic-3B"))
+  assertTrue(report.contains("two distinct local model files"))
+ }
  @Test fun reportSeparatesSharedAndReviewerSpecificConcerns(){
   val a=NoteCouncilPipeline.parseAndValidate(raw(1,"[\"missing example\"]","[\"unsupported date\"]"),NoteCouncilPipeline.REVIEWER_FIDELITY,setOf(1))
   val b=NoteCouncilPipeline.parseAndValidate(raw(1,"[\"missing example\"]","[\"unproven claim\"]"),NoteCouncilPipeline.REVIEWER_CRITICAL,setOf(1))
@@ -32,6 +39,6 @@ class NoteCouncilPipelineTest {
   assertTrue(report.contains("Exact-text overlapping concerns: **1**"))
   assertTrue(report.contains("Fidelity-only concerns: **1**"))
   assertTrue(report.contains("Critical-review-only concerns: **1**"))
-  assertTrue(report.contains("same installed local model"))
+  assertTrue(report.contains("two distinct local model files"))
  }
 }

@@ -55,7 +55,7 @@ object NoteCouncilPipeline {
   return NoteCouncilOutput(reviewer,findings.sortedBy{it.blockId})
  }
  private fun normalized(value:String)=value.lowercase().replace(Regex("[^\\p{L}\\p{N}]+")," ").trim().replace(Regex("\\s+")," ")
- fun report(outputs:List<Pair<NoteCouncilOutput,NoteCouncilOutput>>):String {
+ fun report(outputs:List<Pair<NoteCouncilOutput,NoteCouncilOutput>>,firstModelName:String="Local model A",secondModelName:String="Local model B"):String {
   val first=outputs.flatMap{it.first.findings}.associateBy{it.blockId};val second=outputs.flatMap{it.second.findings}.associateBy{it.blockId}
   require(first.keys==second.keys&&first.isNotEmpty()){"Both reviewers must cover exactly the same source blocks."}
   var sharedCount=0;var firstOnly=0;var secondOnly=0;var clean=0
@@ -63,8 +63,8 @@ object NoteCouncilPipeline {
    appendLine("# Independent Model Council Review");appendLine()
    appendLine("- Source blocks reviewed by both passes: **"+first.size+"**")
    appendLine("- Reviewer A: **Fidelity reviewer**");appendLine("- Reviewer B: **Skeptical claim reviewer**")
-   appendLine("- Runtime: **same installed local model, separate sequential inference passes**");appendLine()
-   appendLine("> These are separate review passes, not independent model providers or statistically independent opinions. Shared model limitations remain. Exact phrase overlap is used only to identify textual agreement; differently worded findings may describe the same issue. Human review against transcript/audio remains essential.");appendLine()
+   appendLine("- Fidelity model: **"+firstModelName+"**");appendLine("- Skeptical-claim model: **"+secondModelName+"**");appendLine("- Runtime: **two distinct local model files, loaded sequentially**");appendLine()
+   appendLine("> These reviewers use different locally installed model files. This reduces shared-model coupling but does not establish statistical independence or objective correctness. Exact phrase overlap is used only to identify textual agreement; differently worded findings may describe the same issue. Human review against transcript/audio remains essential.");appendLine()
    first.keys.sorted().forEach { id ->
     val a=first.getValue(id);val b=second.getValue(id)
     val ai=(a.omissions+a.unsupportedClaims).associateBy{normalized(it)};val bi=(b.omissions+b.unsupportedClaims).associateBy{normalized(it)}

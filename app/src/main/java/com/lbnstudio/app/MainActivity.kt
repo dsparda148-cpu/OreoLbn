@@ -250,7 +250,10 @@ class MainActivity : Activity() {
 
 
         @JavascriptInterface fun runNoteCouncil(id: Long) {
-            if (!NotesModelFiles(this@MainActivity).isReady()) { runOnUiThread { notice("Import an offline notes model before running the council.") }; return }
+            if (CouncilModelRegistry(this@MainActivity).councilModels().size < 2) {
+                runOnUiThread { notice("Import a second, different local .litertlm model before running the genuine multi-model council.") }
+                return
+            }
             if (db.notesMarkdown(id) == null) { runOnUiThread { notice("Generate complete notes before running the council.") }; return }
             val request = OneTimeWorkRequestBuilder<NotesCouncilWorker>()
                 .setInputData(Data.Builder().putLong(NotesCouncilWorker.KEY_SESSION_ID, id).build()).build()

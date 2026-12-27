@@ -2,9 +2,17 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 1.9.0
+## Current foundation — 2.0.0
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
+
+## Genuine multi-model local council — 2.0.0
+- Adds a private local registry for additional user-imported `.litertlm` reviewer models. Every import is copied into app-private storage, hashed to avoid duplicate model files, initialized and inference-tested locally before activation.
+- The existing notes-generation model is the first council candidate; a second, distinct model file must be imported before a council can run. A single model cannot masquerade as two independent reviewers.
+- The fidelity and skeptical-claim reviewers execute on two different model files. Both passes retain strict source-ID validation and durable per-reviewer checkpoints.
+- Models are loaded sequentially; LiteRT-LM engines close between passes to reduce simultaneous memory pressure. An interrupted second pass can resume without rerunning the completed first pass.
+- Council reports identify the actual model names used. Different models reduce shared-model coupling but do not prove statistical independence, factual correctness or completeness.
+- No model weights are bundled or downloaded. Users choose each model file; all inference and model storage remain local. Existing 1.9.0 reports remain readable.
 
 ## Current foundation — 1.5.0
 - Ordered lecture sessions and private audio intake.
@@ -36,7 +44,7 @@ Private, local-first Android application for comprehensive Lecture-Based Notes (
 - Each pass returns strict, source-ID-validated findings with confidence and rationale. The app compares findings, shows exact-text overlap and reviewer-specific concerns, and retains both reviewers' complete observations.
 - Council batches checkpoint each reviewer result independently, allowing interrupted runs to resume without repeating completed passes.
 - The council never rewrites or auto-accepts note content. Findings are review targets for the user.
-- Both passes use the same imported local LiteRT-LM model in separate sequential inference conversations. They are distinct review passes, not independent model providers; shared model limitations remain. True multi-provider council support requires additional model/runtime management and is not claimed in this release.
+- In 1.9.0 both passes used the same imported local model. Version 2.0.0 replaces that limitation with two different user-imported local model files.
 
 ## Revision intelligence and source traceability — 1.8.0
 - Adds a section-level evidence viewer showing the exact stored transcript-structure passages linked to each note section, including audio-part position, source time range and originating chunk IDs.
@@ -116,4 +124,4 @@ Whisper tiny is an initial engine baseline, not a quality guarantee for every la
 - Hosted CI workflows must not be triggered without explicit approval.
 
 ## Build and validation
-Open in Android Studio and allow Gradle sync. sherpa-onnx resolves from JitPack. Android Gradle Plugin 8.10.0 and Kotlin 2.2.10 are configured; Gradle 8.11.1 or newer is required. The 1.9.0 source milestone has not yet been compiled or device-tested. The new council pipeline tests are included but have not been executed. Unit tests are included but have not yet been run. Validate dependency resolution, LiteRT-LM model loading and generation, JSON response compatibility, Whisper translation quality, token timestamp availability, codec coverage, foreground execution, memory use, interruption recovery and model replacement on-device before relying on it.
+Open in Android Studio and allow Gradle sync. sherpa-onnx resolves from JitPack. Android Gradle Plugin 8.10.0 and Kotlin 2.2.10 are configured; Gradle 8.11.1 or newer is required. The 2.0.0 source milestone has not yet been compiled or device-tested. The council pipeline tests are included but have not been executed. Unit tests are included but have not yet been run. Validate dependency resolution, LiteRT-LM model loading and generation, JSON response compatibility, Whisper translation quality, token timestamp availability, codec coverage, foreground execution, memory use, interruption recovery and model replacement on-device before relying on it.
