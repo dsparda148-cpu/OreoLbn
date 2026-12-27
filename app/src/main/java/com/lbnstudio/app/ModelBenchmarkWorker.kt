@@ -109,7 +109,7 @@ class ModelBenchmarkWorker(appContext: Context, params: WorkerParameters) : Coro
             manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "LBN model benchmarking", NotificationManager.IMPORTANCE_LOW))
         }
         val notification: Notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_chart).setContentTitle("LBN Studio · Model benchmark")
+            .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("LBN Studio · Model benchmark")
             .setContentText(message).setOngoing(true).setOnlyAlertOnce(true).build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
             ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
