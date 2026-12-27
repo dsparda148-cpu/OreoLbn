@@ -200,6 +200,37 @@ class MainActivity : Activity() {
             }
         }
 
+        @JavascriptInterface fun generateNotes(id: Long) {
+            if (!NotesModelFiles(this@MainActivity).isReady()) {
+                runOnUiThread { notice("Import an offline notes model first.") }
+                return
+            }
+            val state = db.jobState(id)
+            if (state != "STRUCTURE_READY" && state != "NOTES_FAILED" && state != "NOTES_PAUSED" && state != "NOTES_READY") {
+                runOnUiThread { notice("Build transcript structure before generating notes.") }
+                return
+            }
+            val request = OneTimeWorkRequestBuilder<NotesGenerationWorker>()
+                .setInputData(Data.Builder().putLong(NotesGenerationWorker.KEY_SESSION_ID, id).build())
+                .build()
+            WorkManager.getInstance(this@MainActivity).enqueueUniqueWork(
+                "lbn-notes-session-" + id, ExistingWorkPolicy.KEEP, request
+            )
+            runOnUiThread {
+                notice("Private on-device note generation queued.")
+                refreshSessions()
+            }
+        }
+
+        @JavascriptInterface fun viewNotes(id: Long) {
+            io.execute {
+                val content = db.notesMarkdown(id) ?: "No completed notes are available for this lecture."
+                runOnUiThread {
+                    web.evaluateJavascript("window.renderNotes && window.renderNotes(" + JSONObject.quote(content) + ")", null)
+                }
+            }
+        }
+
         @JavascriptInterface fun refresh() = refreshSessions()
     }
 
