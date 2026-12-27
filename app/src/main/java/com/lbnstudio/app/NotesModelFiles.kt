@@ -9,6 +9,8 @@ import com.google.ai.edge.litertlm.EngineConfig
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Owns the private, user-imported LiteRT-LM model file. */
 class NotesModelFiles(context: Context) {
@@ -52,6 +54,34 @@ class NotesModelFiles(context: Context) {
 object LiteRtNotesRuntime {
     private const val SYSTEM_INSTRUCTION =
         "You are LBN Studio's private offline lecture-notes engine. Use only supplied source material."
+
+    suspend fun generateBatches(
+        context: Context,
+        modelFile: File,
+        prompts: List<Pair<Int, String>>,
+        onStarted: suspend (Int) -> Unit,
+        onCompleted: suspend (Int, String) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        require(modelFile.isFile && modelFile.length() > 0L) { "No valid LiteRT-LM model file was found." }
+        val config = EngineConfig(
+            modelPath = modelFile.absolutePath,
+            backend = Backend.CPU(),
+            cacheDir = context.cacheDir.absolutePath
+        )
+        Engine(config).use { engine ->
+            engine.initialize()
+            for ((index, prompt) in prompts) {
+                onStarted(index)
+                engine.createConversation(
+                    ConversationConfig(systemInstruction = Contents.of(SYSTEM_INSTRUCTION))
+                ).use { conversation ->
+                    val response = conversation.sendMessage(prompt).text
+                    check(response.isNotBlank()) { "The notes model returned an empty batch." }
+                    onCompleted(index, response)
+                }
+            }
+        }
+    }
 
     fun validate(context: Context, modelFile: File): String {
         require(modelFile.isFile && modelFile.length() > 0L) { "No valid LiteRT-LM model file was found." }
