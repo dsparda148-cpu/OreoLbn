@@ -110,23 +110,24 @@ class MainActivity : Activity() {
                         if (it.moveToFirst()) it.getString(0) else null
                     } ?: "audio_part_" + (index + 1)
                     val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100).ifBlank { "audio_part" }
-                    destination = File(folder, UUID.randomUUID().toString() + "_" + safe)
+                    val outputFile = File(folder, UUID.randomUUID().toString() + "_" + safe)
+                    destination = outputFile
                     val size = contentResolver.openInputStream(uri)?.use { input ->
-                        destination.outputStream().use { output -> input.copyTo(output) }
-                        destination.length()
+                        outputFile.outputStream().use { output -> input.copyTo(output) }
+                        outputFile.length()
                     } ?: 0L
                     require(size > 0L) { "Empty or unreadable file" }
 
                     val retriever = MediaMetadataRetriever()
                     val durationMs = try {
-                        retriever.setDataSource(destination.absolutePath)
+                        retriever.setDataSource(outputFile.absolutePath)
                         val raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                         raw?.toLongOrNull() ?: 0L
                     } finally {
                         retriever.release()
                     }
                     require(durationMs > 0L) { "Audio duration could not be read; file may be unsupported or damaged" }
-                    db.addPart(sessionId, name, destination.absolutePath, mime, size, durationMs)
+                    db.addPart(sessionId, name, outputFile.absolutePath, mime, size, durationMs)
                     imported++
                     destination = null
                 } catch (e: Exception) {
