@@ -62,7 +62,7 @@ class NoteGenerationPipelineTest {
     @Test fun semanticAuditBatchesPreserveEverySourceBlock() {
         val blocks = (1..12).map { id ->
             NoteAuditSourceBlock(id, 1, id * 1000L, id * 1000L + 900L,
-                "Transcript detail $id. " + "context ".repeat(90), listOf("Mapped note detail $id."))
+                "Transcript detail $id. " + "context ".repeat(90), listOf(NoteAuditMappedSection("Topic", "Mapped note detail $id.", listOf(id to "Transcript detail $id."))))
         }
         val batches = NoteAuditPipeline.createBatches(blocks)
         assertEquals((1..12).toList(), batches.flatMap { it.sourceBlockIds })
