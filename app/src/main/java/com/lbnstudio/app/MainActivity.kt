@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     private val notesModelPickerCode = 4104
     private val exportPickerCode = 4105
     private val councilModelPickerCode = 4106
+    private val ggufModelPickerCode = 4107
     private var pendingExportBytes: ByteArray? = null
     private var pendingExportMime: String? = null
     private var pendingExportName: String? = null
@@ -130,6 +131,25 @@ class MainActivity : Activity() {
         @JavascriptInterface fun isNotesModelReady(): Boolean =
             NotesModelFiles(this@MainActivity).isReady()
 
+        @JavascriptInterface fun installGgufModel() {
+            runOnUiThread {
+                val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type="application/octet-stream" }
+                startActivityForResult(intent,ggufModelPickerCode)
+            }
+        }
+        @JavascriptInterface fun testGgufModel() {
+            if(!GgufModelFiles(this@MainActivity).isReady()){runOnUiThread{notice("Import a GGUF model first.")};return}
+            val req=OneTimeWorkRequestBuilder<LlamaModelSmokeTestWorker>().build()
+            WorkManager.getInstance(this@MainActivity).enqueueUniqueWork(LlamaModelSmokeTestWorker.UNIQUE_WORK,ExistingWorkPolicy.REPLACE,req)
+            runOnUiThread{notice("llama.cpp test queued. Loading may use substantial memory; begin with a small quantized model.")}
+        }
+        @JavascriptInterface fun viewGgufModelReport() {
+            io.execute {
+                val f=File(filesDir,"reports/llama-model-smoke-test-latest.txt")
+                val value=if(f.isFile)f.readText(Charsets.UTF_8)else"No llama.cpp test report yet."
+                runOnUiThread{web.evaluateJavascript("window.renderGgufModelReport && window.renderGgufModelReport("+JSONObject.quote(value)+")",null)}
+            }
+        }
         @JavascriptInterface fun installCouncilModel() {
             runOnUiThread {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -563,6 +583,24 @@ class MainActivity : Activity() {
             }
             return
         }
+        if(requestCode==ggufModelPickerCode){
+            if(resultCode!=RESULT_OK||data?.data==null)return
+            val uri=data.data!!
+            io.execute {
+                val temp=File(cacheDir,"lbn-gguf-import.tmp")
+                try{
+                    contentResolver.openInputStream(uri)?.use{i->FileOutputStream(temp).use{o->i.copyTo(o);o.fd.sync()}}
+                        ?:throw IllegalStateException("Could not read selected GGUF model.")
+                    val info=GgufModelFiles(this).install(temp)
+                    runOnUiThread{
+                        notice("GGUF header checked; model copied privately. Size: "+android.text.format.Formatter.formatFileSize(this,info.sizeBytes)+". Run llama.cpp smoke test to check actual compatibility.")
+                        web.evaluateJavascript("window.renderGgufModelStatus && window.renderGgufModelStatus(true)",null)
+                    }
+                }catch(e:Exception){runOnUiThread{notice(e.message?:"GGUF import failed.")}}
+                finally{temp.delete()}
+            }
+            return
+        }
         if (requestCode == councilModelPickerCode) {
             if (resultCode != RESULT_OK || data?.data == null) return
             val uri = data.data!!
@@ -708,6 +746,7 @@ class MainActivity : Activity() {
                 web.evaluateJavascript("window.renderSessions && window.renderSessions(" + JSONObject.quote(data.toString()) + ")", null)
                 web.evaluateJavascript("window.renderModelStatus && window.renderModelStatus(" + WhisperModelFiles(this@MainActivity).isReady() + ")", null)
                 web.evaluateJavascript("window.renderNotesModelStatus && window.renderNotesModelStatus(" + NotesModelFiles(this@MainActivity).isReady() + ")", null)
+                web.evaluateJavascript("window.renderGgufModelStatus && window.renderGgufModelStatus(" + GgufModelFiles(this@MainActivity).isReady() + ")", null)
             }
         }
     }

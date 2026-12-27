@@ -2,7 +2,17 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 2.2.0
+## Current foundation — 2.3.0
+
+- Pins upstream llama.cpp as a source submodule and adds native Android CMake/JNI CPU inference for GGUF.
+- Adds private GGUF import, header/version screening, SHA-256 fingerprinting and atomic replacement.
+- Adds an explicit foreground model load/inference smoke test; header screening alone is not proof of compatibility.
+- Uses model-provided chat templates when available. CPU-first backend; GPU acceleration and notes/council routing await device fidelity, memory and thermal tests.
+- LiteRT-LM remains active notes/council backend. Existing lecture jobs are not silently switched.
+- Requires NDK 29.0.13113456 and CMake 3.31.6; initial native ABI arm64-v8a.
+- No cloud fallback, model downloads, model weights or network permission.
+
+## Previous foundation — 2.2.0
 
 ## Open-source integration and model intelligence — 2.2.0
 - Adds an opt-in, fully local benchmark over installed LiteRT-LM models, executed sequentially on CPU.

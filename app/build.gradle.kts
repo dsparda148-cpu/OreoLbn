@@ -6,6 +6,8 @@ plugins {
 android {
     namespace = "com.lbnstudio.app"
     compileSdk = 35
+    ndkVersion = "29.0.13113456"
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.31.6" } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     defaultConfig {
@@ -13,7 +15,8 @@ android {
         minSdk = 28
         targetSdk = 35
         versionCode = 20
-        versionName = "2.2.0"
+        versionName = "2.3.0"
+        ndk { abiFilters += "arm64-v8a" }
     }
 }
 
