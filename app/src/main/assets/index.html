@@ -13,7 +13,7 @@
 <option value="llama_cpp">llama.cpp · experimental GGUF backend</option>
 </select>
 <button class="secondary" onclick="saveNotesRuntime()">Save notes runtime</button>
-<p id="notesRuntimeStatus" class="muted">Checking local runtime availability…</p><p id="councilModelStatus" class="muted">Checking distinct local council models…</p><p class="muted">A genuine multi-model council requires at least two different .litertlm files. The notes model is the first reviewer; import a second model below. Review passes run sequentially to release model memory between them.</p><button class="secondary" onclick="installCouncilModel()">Import additional council model</button>
+<p id="notesRuntimeStatus" class="muted">Checking local runtime availability…</p><button class="secondary" onclick="viewRuntimeExecutionLedger()">View local execution log</button><pre id="runtimeExecutionLedger" class="muted" hidden style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;background:#111219;padding:12px;border-radius:10px"></pre><p id="councilModelStatus" class="muted">Checking distinct local council models…</p><p class="muted">A genuine multi-model council requires at least two different .litertlm files. The notes model is the first reviewer; import a second model below. Review passes run sequentially to release model memory between them.</p><button class="secondary" onclick="installCouncilModel()">Import additional council model</button>
 <hr style="border:0;border-top:1px solid #353641;margin:18px 0">
 <h3>Reviewer model assignments</h3>
 <p class="muted">Choose which installed local model performs each role. A model cannot be assigned to both roles. Interrupted sessions keep their original assignments when resumed.</p>
@@ -140,6 +140,19 @@ function refreshNotesRuntime(){
   select.querySelector('option[value="llama_cpp"]').disabled=!data.llamaReady;
   document.getElementById("notesRuntimeStatus").textContent="LiteRT-LM: "+(data.litertReady?"ready":"not installed")+" · llama.cpp: "+(data.llamaReady?"smoke-tested and ready":"not ready / smoke test required")+". Selected: "+select.options[select.selectedIndex].text;
  }catch(error){document.getElementById("notesRuntimeStatus").textContent="Could not read local runtime availability."}
+}
+function viewRuntimeExecutionLedger(){
+ const panel=document.getElementById("runtimeExecutionLedger");
+ if(!window.LBN||!window.LBN.getRuntimeExecutionLedgerJson){panel.hidden=false;panel.textContent="Local execution log is unavailable.";return}
+ try{
+  const data=JSON.parse(window.LBN.getRuntimeExecutionLedgerJson()),entries=data.entries||[];
+  panel.hidden=false;
+  if(!entries.length){panel.textContent="No local inference batches have been recorded yet.";return}
+  panel.textContent="Showing "+entries.length+" of "+(data.totalAvailable||entries.length)+" events. Content is never stored here.\\n\\n"+
+   entries.map(e=>new Date(e.timestamp_utc_ms).toISOString()+" · "+e.stage+" · "+e.runtime+" · batch "+e.batch_index+" · "+e.event+
+   " · "+(e.elapsed_ms||0)+" ms · prompt "+(e.prompt_chars||0)+" chars · output "+(e.output_chars||0)+" chars"+
+   (e.error_type?" · "+e.error_type:"")).join("\\n");
+ }catch(error){panel.hidden=false;panel.textContent="Could not read the local execution log."}
 }
 function saveNotesRuntime(){
  const value=document.getElementById("notesRuntimeSelect").value;

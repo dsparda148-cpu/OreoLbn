@@ -131,6 +131,19 @@ class MainActivity : Activity() {
         @JavascriptInterface fun isNotesModelReady(): Boolean =
             NotesModelFiles(this@MainActivity).isReady()
 
+        @JavascriptInterface fun getRuntimeExecutionLedgerJson():String = try {
+            val file=File(filesDir,"reports/runtime-execution.jsonl")
+            val entries=JSONArray()
+            if(file.isFile) file.useLines { lines ->
+                lines.toList().takeLast(100).forEach { line ->
+                    runCatching { entries.put(JSONObject(line)) }
+                }
+            }
+            JSONObject().put("entries",entries).put("totalAvailable",if(file.isFile) file.readLines().size else 0).toString()
+        } catch(error:Exception) {
+            JSONObject().put("entries",JSONArray()).put("error",error.message ?: "Could not read local execution log.").toString()
+        }
+
         @JavascriptInterface fun getNotesRuntimeJson():String {
             val selection=NotesRuntimeSelection(this@MainActivity)
             return JSONObject().put("selected",selection.selectedKind().id)
