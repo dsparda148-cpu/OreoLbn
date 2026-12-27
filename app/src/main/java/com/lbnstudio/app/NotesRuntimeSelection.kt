@@ -10,6 +10,9 @@ enum class NotesRuntimeKind(val id:String) {
     companion object {
         fun fromId(value:String?):NotesRuntimeKind =
             values().firstOrNull { it.id == value } ?: LITERT_LM
+        fun fromFrozenId(value:String?):NotesRuntimeKind =
+            values().firstOrNull { it.id == value }
+                ?: throw IllegalStateException("The frozen notes runtime identity is missing or unknown. Refusing to switch engines during recovery.")
     }
 }
 data class NotesRuntimeAssignment(val kind:NotesRuntimeKind,val modelFile:File,val fingerprint:String)
@@ -55,7 +58,7 @@ class NotesRuntimeSelection(context:Context) {
         val savedRuntime=preferences.getString(runtimeKey,null)
         val savedHash=preferences.getString(hashKey,null)
         if(!freshRun && savedRuntime!=null && savedHash!=null) {
-            val kind=NotesRuntimeKind.fromId(savedRuntime)
+            val kind=NotesRuntimeKind.fromFrozenId(savedRuntime)
             check(isReady(kind)) { "The runtime/model assigned to this interrupted notes run is unavailable. Restore it before resuming." }
             val file=modelFile(kind);val actual=fingerprint(file)
             validateFrozenRuntimeFingerprint(savedHash,actual)
@@ -76,7 +79,7 @@ class NotesRuntimeSelection(context:Context) {
             ?:throw IllegalStateException("No notes runtime was frozen for this lecture session. Queue a fresh notes-generation run.")
         val expected=preferences.getString("session_${sessionId}_sha256",null)
             ?:throw IllegalStateException("The frozen notes model fingerprint is missing; start a fresh notes-generation run.")
-        val kind=NotesRuntimeKind.fromId(runtime)
+        val kind=NotesRuntimeKind.fromFrozenId(runtime)
         check(isReady(kind)) { "The runtime/model assigned to this notes run is unavailable. Restore it before resuming." }
         val file=modelFile(kind);val actual=fingerprint(file)
         validateFrozenRuntimeFingerprint(expected,actual)
