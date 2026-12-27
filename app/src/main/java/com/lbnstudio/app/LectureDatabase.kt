@@ -15,7 +15,7 @@ data class SessionRow(
     val plannedChunks: Int
 )
 
-class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 4) {
+class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 5) {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -26,18 +26,25 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         db.execSQL("CREATE TABLE audio_parts (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, name TEXT NOT NULL, path TEXT NOT NULL, mime TEXT, bytes INTEGER NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL, added_at INTEGER NOT NULL, UNIQUE(session_id,position))")
         db.execSQL("CREATE INDEX audio_session_order ON audio_parts(session_id,position)")
         createProcessingTables(db)
+        createTranscriptTable(db)
     }
 
     private fun createProcessingTables(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE processing_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE, state TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, error TEXT)")
-        db.execSQL("CREATE TABLE audio_chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES processing_jobs(id) ON DELETE CASCADE, audio_part_id INTEGER NOT NULL REFERENCES audio_parts(id) ON DELETE CASCADE, sequence INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'PLANNED', transcript_path TEXT, UNIQUE(job_id,sequence))")
+        db.execSQL("CREATE TABLE audio_chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES processing_jobs(id) ON DELETE CASCADE, audio_part_id INTEGER NOT NULL REFERENCES audio_parts(id) ON DELETE CASCADE, sequence INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'PLANNED', transcript_path TEXT, output_path TEXT, UNIQUE(job_id,sequence))")
         db.execSQL("CREATE INDEX chunks_job_order ON audio_chunks(job_id,sequence)")
+    }
+
+    private fun createTranscriptTable(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE transcript_segments (id INTEGER PRIMARY KEY AUTOINCREMENT, chunk_id INTEGER NOT NULL UNIQUE REFERENCES audio_chunks(id) ON DELETE CASCADE, audio_part_id INTEGER NOT NULL REFERENCES audio_parts(id) ON DELETE CASCADE, sequence INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX transcript_part_order ON transcript_segments(audio_part_id,sequence)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE audio_parts ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0")
         if (oldVersion < 3) createProcessingTables(db)
-        if (oldVersion < 4) db.execSQL("ALTER TABLE audio_chunks ADD COLUMN output_path TEXT")
+        else if (oldVersion < 4) db.execSQL("ALTER TABLE audio_chunks ADD COLUMN output_path TEXT")
+        if (oldVersion < 5) createTranscriptTable(db)
     }
 
     fun createSession(title: String): Long {
@@ -90,8 +97,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
     }
 
     /**
-     * Creates a durable, ordered chunk plan. Audio is not modified or split here;
-     * the plan records time windows for a later local transcription engine.
+     * Creates a durable, ordered chunk plan for local audio preparation and transcription.
      */
     fun prepareTranscriptionPlan(sessionId: Long): Int {
         val db = writableDatabase
@@ -173,6 +179,53 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         val values = ContentValues().apply { put("state","READY"); put("output_path",outputPath) }
         check(writableDatabase.update("audio_chunks",values,"id=?",arrayOf(chunkId.toString())) == 1)
     }
+
+    data class TranscriptionTask(val id: Long, val partId: Long, val sequence: Int, val startMs: Long, val endMs: Long, val audioPath: String)
+
+    fun transcriptionTasks(sessionId: Long): List<TranscriptionTask> =
+        readableDatabase.rawQuery(
+            "SELECT ch.id,ch.audio_part_id,ch.sequence,ch.start_ms,ch.end_ms,ch.output_path FROM audio_chunks ch " +
+                "JOIN processing_jobs j ON j.id=ch.job_id WHERE j.session_id=? AND ch.state='READY' ORDER BY ch.sequence",
+            arrayOf(sessionId.toString())
+        ).use { c ->
+            buildList { while (c.moveToNext()) if (!c.isNull(5)) add(TranscriptionTask(c.getLong(0),c.getLong(1),c.getInt(2),c.getLong(3),c.getLong(4),c.getString(5))) }
+        }
+
+    fun saveTranscriptChunk(task: TranscriptionTask, text: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply {
+                put("chunk_id",task.id); put("audio_part_id",task.partId); put("sequence",task.sequence)
+                put("start_ms",task.startMs); put("end_ms",task.endMs); put("text",text); put("created_at",System.currentTimeMillis())
+            }
+            db.insertWithOnConflict("transcript_segments",null,values,SQLiteDatabase.CONFLICT_REPLACE)
+            val chunk = ContentValues().apply { put("state","TRANSCRIBED") }
+            db.update("audio_chunks",chunk,"id=?",arrayOf(task.id.toString()))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun transcriptText(sessionId: Long): String = readableDatabase.rawQuery(
+        "SELECT a.position,t.start_ms,t.end_ms,t.text FROM transcript_segments t " +
+            "JOIN audio_parts a ON a.id=t.audio_part_id WHERE a.session_id=? ORDER BY a.position,t.sequence",
+        arrayOf(sessionId.toString())
+    ).use { c ->
+        buildString {
+            while (c.moveToNext()) {
+                val start = timestamp(c.getLong(1)); val end = timestamp(c.getLong(2)); val text = c.getString(3)
+                append("[Audio ").append(c.getInt(0)).append(" | ").append(start).append(" - ").append(end).append("]")
+                appendLine(); appendLine(text); appendLine()
+            }
+        }.trim()
+    }
+
+    private fun timestamp(ms: Long): String {
+        val seconds = ms / 1000L
+        return String.format(java.util.Locale.ROOT,"%02d:%02d:%02d",seconds/3600,(seconds%3600)/60,seconds%60)
+    }
+
+    fun jobState(sessionId: Long): String? = readableDatabase.rawQuery("SELECT state FROM processing_jobs WHERE session_id=?", arrayOf(sessionId.toString())).use { if (it.moveToFirst()) it.getString(0) else null }
 
     fun updateJobState(sessionId: Long, state: String, error: String? = null) {
         val values = ContentValues().apply {

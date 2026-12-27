@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private var targetSession: Long? = null
     @Volatile private var importingSession: Long? = null
     private val pickerCode = 4102
+    private val modelPickerCode = 4103
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -104,8 +105,50 @@ class MainActivity : Activity() {
                 "lbn-prepare-session-" + id, ExistingWorkPolicy.KEEP, request
             )
             runOnUiThread {
-                notice("Local transcription plan queued. Refresh the session list shortly.")
+                notice("Local audio chunk preparation queued. Refresh the session list shortly.")
                 refreshSessions()
+            }
+        }
+
+        @JavascriptInterface fun installModel() {
+            runOnUiThread {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                startActivityForResult(intent, modelPickerCode)
+            }
+        }
+
+        @JavascriptInterface fun isModelReady(): Boolean = WhisperModelFiles(this@MainActivity).isReady()
+
+        @JavascriptInterface fun transcribeSession(id: Long) {
+            if (!WhisperModelFiles(this@MainActivity).isReady()) {
+                runOnUiThread { notice("Install the offline Whisper model first.") }
+                return
+            }
+            val state = db.jobState(id)
+            if (state != "AUDIO_READY" && state != "TRANSCRIPTION_FAILED") {
+                runOnUiThread { notice("Prepare audio chunks first. Current state: " + (state ?: "not prepared")) }
+                return
+            }
+            val request = OneTimeWorkRequestBuilder<TranscribeSessionWorker>()
+                .setInputData(Data.Builder().putLong(TranscribeSessionWorker.KEY_SESSION_ID, id).build())
+                .build()
+            WorkManager.getInstance(this@MainActivity).enqueueUniqueWork(
+                "lbn-transcribe-session-" + id, ExistingWorkPolicy.KEEP, request
+            )
+            runOnUiThread { notice("Offline transcription queued. You can leave the app; processing is recoverable.") }
+            refreshSessions()
+        }
+
+        @JavascriptInterface fun viewTranscript(id: Long) {
+            io.execute {
+                val content = db.transcriptText(id)
+                runOnUiThread {
+                    web.evaluateJavascript("window.renderTranscript && window.renderTranscript(" + JSONObject.quote(content) + ")", null)
+                }
             }
         }
 
@@ -115,6 +158,40 @@ class MainActivity : Activity() {
     @Deprecated("Activity Result API migration is scheduled")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == modelPickerCode) {
+            if (resultCode != RESULT_OK || data == null) return
+            val uris = mutableListOf<Uri>()
+            data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
+                ?: data.data?.let { uris.add(it) }
+            io.execute {
+                val staging = File(cacheDir, "lbn-model-import").apply { deleteRecursively(); mkdirs() }
+                val selected = linkedMapOf<String, File>()
+                try {
+                    for (uri in uris) {
+                        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                            if (it.moveToFirst()) it.getString(0) else null
+                        } ?: continue
+                        val expected = listOf(
+                            WhisperModelFiles.ENCODER_NAME,
+                            WhisperModelFiles.DECODER_NAME,
+                            WhisperModelFiles.TOKENS_NAME
+                        ).firstOrNull { name.equals(it, ignoreCase = true) } ?: continue
+                        val destination = File(staging, expected)
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            destination.outputStream().use { output -> input.copyTo(output) }
+                        } ?: throw IllegalStateException("Could not read model file: " + name)
+                        selected[expected] = destination
+                    }
+                    WhisperModelFiles(this).install(selected)
+                    runOnUiThread { notice("Offline Whisper model installed. Transcription is ready to use."); refreshSessions() }
+                } catch (error: Exception) {
+                    runOnUiThread { notice(error.message ?: "Model installation failed.") }
+                } finally {
+                    staging.deleteRecursively()
+                }
+            }
+            return
+        }
         if (requestCode != pickerCode) return
         val sessionId = targetSession
         targetSession = null
@@ -150,9 +227,7 @@ class MainActivity : Activity() {
                     val durationMs = try {
                         retriever.setDataSource(outputFile.absolutePath)
                         retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                    } finally {
-                        retriever.release()
-                    }
+                    } finally { retriever.release() }
                     require(durationMs > 0L) { "Audio duration could not be read; file may be unsupported or damaged" }
                     db.addPart(sessionId, name, outputFile.absolutePath, mime, size, durationMs)
                     imported++
@@ -181,6 +256,7 @@ class MainActivity : Activity() {
             }) }
             runOnUiThread {
                 web.evaluateJavascript("window.renderSessions && window.renderSessions(" + JSONObject.quote(data.toString()) + ")", null)
+                web.evaluateJavascript("window.renderModelStatus && window.renderModelStatus(" + WhisperModelFiles(this@MainActivity).isReady() + ")", null)
             }
         }
     }
