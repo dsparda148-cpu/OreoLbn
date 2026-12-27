@@ -63,7 +63,9 @@ object LlamaCppRuntime {
 }
 data class GgufModelInfo(val file:File,val sizeBytes:Long,val sha256:String,val version:Int)
 class GgufModelFiles(context:Context){
-    private val dir=File(context.applicationContext.filesDir,"models/gguf").apply{mkdirs()}
+    private val app=context.applicationContext
+    private val dir=File(app.filesDir,"models/gguf").apply{mkdirs()}
+    private val preferences=app.getSharedPreferences("lbn_gguf_model_fingerprint",Context.MODE_PRIVATE)
     val modelFile:File get()=File(dir,MODEL_FILE)
     fun isReady()=modelFile.isFile&&modelFile.length()>8L&&runCatching{readHeader(modelFile)}.isSuccess
     fun install(source:File):GgufModelInfo{
@@ -74,9 +76,18 @@ class GgufModelFiles(context:Context){
             if(modelFile.exists()&&!modelFile.renameTo(backup))throw IllegalStateException("Could not preserve previous GGUF model.")
             if(!staged.renameTo(modelFile)){if(backup.exists())backup.renameTo(modelFile);throw IllegalStateException("Could not activate GGUF model.")};backup.delete()
         }catch(e:Exception){staged.delete();if(!modelFile.exists()&&backup.exists())backup.renameTo(modelFile);throw e}
+        preferences.edit().remove("sha256").remove("length").remove("modified").commit()
+        File(app.filesDir,"reports/llama-model-smoke-test-latest.txt").delete()
         return info()
     }
-    fun info():GgufModelInfo{check(isReady()){"No valid GGUF model installed."};return GgufModelInfo(modelFile,modelFile.length(),hash(modelFile),readHeader(modelFile))}
+    fun info():GgufModelInfo{
+        check(isReady()){"No valid GGUF model installed."}
+        val length=modelFile.length();val modified=modelFile.lastModified()
+        val cached=preferences.getString("sha256",null)
+        val digest=if(cached!=null&&preferences.getLong("length",-1L)==length&&preferences.getLong("modified",-1L)==modified) cached
+            else hash(modelFile).also{preferences.edit().putString("sha256",it).putLong("length",length).putLong("modified",modified).commit()}
+        return GgufModelInfo(modelFile,length,digest,readHeader(modelFile))
+    }
     private fun hash(f:File):String{val d=MessageDigest.getInstance("SHA-256");FileInputStream(f).use{i->val b=ByteArray(65536);while(true){val n=i.read(b);if(n<0)break;d.update(b,0,n)}};return d.digest().joinToString(""){"%02x".format(it)}}
     companion object{
         const val MODEL_FILE="primary-model.gguf"

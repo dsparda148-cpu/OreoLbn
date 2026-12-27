@@ -30,7 +30,6 @@ class NotesGenerationWorker(appContext: Context, params: WorkerParameters) :
             database.prepareNoteGeneration(sessionId, batches)
             database.updateJobState(sessionId, "NOTES_GENERATING")
             setForeground(foregroundInfo("Preparing ${assignment.kind.id} notes engine"))
-            setForeground(foregroundInfo("Preparing local notes engine"))
 
             val records = database.noteGenerationBatches(sessionId).associateBy { it.index }
             val pending = batches.filter { records[it.index]?.state != "COMPLETE" }

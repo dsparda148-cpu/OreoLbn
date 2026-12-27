@@ -310,14 +310,14 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun generateNotes(id: Long) {
             val state = db.jobState(id)
+            if (state != "STRUCTURE_READY" && state != "NOTES_FAILED" && state != "NOTES_PAUSED" && state != "NOTES_READY" && state != "NOTES_AUDIT_FAILED" && state != "NOTES_AUDIT_PAUSED") {
+                runOnUiThread { notice("Build transcript structure before generating notes.") }
+                return
+            }
             try {
                 NotesRuntimeSelection(this@MainActivity).freezeForSession(id,freshRun=state=="NOTES_READY")
             } catch(error:Exception) {
                 runOnUiThread { notice(error.message ?: "Selected notes runtime is not ready.") }
-                return
-            }
-            if (state != "STRUCTURE_READY" && state != "NOTES_FAILED" && state != "NOTES_PAUSED" && state != "NOTES_READY" && state != "NOTES_AUDIT_FAILED" && state != "NOTES_AUDIT_PAUSED") {
-                runOnUiThread { notice("Build transcript structure before generating notes.") }
                 return
             }
             val request = OneTimeWorkRequestBuilder<NotesGenerationWorker>()
