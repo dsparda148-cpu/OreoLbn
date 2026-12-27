@@ -13,8 +13,8 @@ android {
         applicationId = "com.lbnstudio.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.7.0"
+        versionCode = 6
+        versionName = "0.8.0"
     }
 }
 

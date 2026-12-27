@@ -15,7 +15,7 @@ data class SessionRow(
     val plannedChunks: Int
 )
 
-class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 5) {
+class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 6) {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -36,7 +36,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
     }
 
     private fun createTranscriptTable(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE transcript_segments (id INTEGER PRIMARY KEY AUTOINCREMENT, chunk_id INTEGER NOT NULL UNIQUE REFERENCES audio_chunks(id) ON DELETE CASCADE, audio_part_id INTEGER NOT NULL REFERENCES audio_parts(id) ON DELETE CASCADE, sequence INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE transcript_segments (id INTEGER PRIMARY KEY AUTOINCREMENT, chunk_id INTEGER NOT NULL UNIQUE REFERENCES audio_chunks(id) ON DELETE CASCADE, audio_part_id INTEGER NOT NULL REFERENCES audio_parts(id) ON DELETE CASCADE, sequence INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, text TEXT NOT NULL, timing_json TEXT, created_at INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX transcript_part_order ON transcript_segments(audio_part_id,sequence)")
     }
 
@@ -45,6 +45,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         if (oldVersion < 3) createProcessingTables(db)
         else if (oldVersion < 4) db.execSQL("ALTER TABLE audio_chunks ADD COLUMN output_path TEXT")
         if (oldVersion < 5) createTranscriptTable(db)
+        else if (oldVersion < 6) db.execSQL("ALTER TABLE transcript_segments ADD COLUMN timing_json TEXT")
     }
 
     fun createSession(title: String): Long {
@@ -191,13 +192,13 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
             buildList { while (c.moveToNext()) if (!c.isNull(5)) add(TranscriptionTask(c.getLong(0),c.getLong(1),c.getInt(2),c.getLong(3),c.getLong(4),c.getString(5))) }
         }
 
-    fun saveTranscriptChunk(task: TranscriptionTask, text: String) {
+    fun saveTranscriptChunk(task: TranscriptionTask, text: String, timingJson: String?) {
         val db = writableDatabase
         db.beginTransaction()
         try {
             val values = ContentValues().apply {
                 put("chunk_id",task.id); put("audio_part_id",task.partId); put("sequence",task.sequence)
-                put("start_ms",task.startMs); put("end_ms",task.endMs); put("text",text); put("created_at",System.currentTimeMillis())
+                put("start_ms",task.startMs); put("end_ms",task.endMs); put("text",text); put("timing_json",timingJson); put("created_at",System.currentTimeMillis())
             }
             db.insertWithOnConflict("transcript_segments",null,values,SQLiteDatabase.CONFLICT_REPLACE)
             val chunk = ContentValues().apply { put("state","TRANSCRIBED") }
@@ -219,6 +220,29 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
             }
         }.trim()
     }
+
+
+    fun transcribedChunkCount(sessionId: Long): Int =
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM audio_chunks ch JOIN processing_jobs j ON j.id=ch.job_id WHERE j.session_id=? AND ch.state='TRANSCRIBED'",
+            arrayOf(sessionId.toString())
+        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    fun transcriptTimingJson(sessionId: Long): String =
+        readableDatabase.rawQuery(
+            "SELECT a.position,t.sequence,t.start_ms,t.end_ms,t.timing_json FROM transcript_segments t " +
+                "JOIN audio_parts a ON a.id=t.audio_part_id WHERE a.session_id=? ORDER BY a.position,t.sequence",
+            arrayOf(sessionId.toString())
+        ).use { c ->
+            val rows = org.json.JSONArray()
+            while (c.moveToNext()) {
+                val row = org.json.JSONObject().put("audio_part",c.getInt(0))
+                    .put("chunk_sequence",c.getInt(1)).put("chunk_start_ms",c.getLong(2)).put("chunk_end_ms",c.getLong(3))
+                row.put("token_timing", if (c.isNull(4)) org.json.JSONObject.NULL else org.json.JSONObject(c.getString(4)))
+                rows.put(row)
+            }
+            org.json.JSONObject().put("schema_version",1).put("chunks",rows).toString(2)
+        }
 
     private fun timestamp(ms: Long): String {
         val seconds = ms / 1000L

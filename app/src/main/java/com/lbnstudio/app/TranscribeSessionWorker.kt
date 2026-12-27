@@ -16,64 +16,68 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.CancellationException
 
-/** Sequential, on-device Whisper translation with durable per-chunk checkpoints. */
+/** Sequential offline translation with durable per-chunk checkpoints. */
 class TranscribeSessionWorker(appContext: Context, params: WorkerParameters) :
     CoroutineWorker(appContext, params) {
-
     override suspend fun doWork(): Result {
         val sessionId = inputData.getLong(KEY_SESSION_ID, -1L)
         if (sessionId <= 0L) return Result.failure()
         val model = WhisperModelFiles(applicationContext)
         if (!model.isReady()) return Result.failure()
-
         val database = LectureDatabase(applicationContext)
         var recognizer: OfflineRecognizer? = null
         return try {
             setForeground(foregroundInfo("Loading offline speech model"))
             database.updateJobState(sessionId, "TRANSCRIBING")
             val config = OfflineRecognizerConfig(
-                featConfig = FeatureConfig(sampleRate = AudioPcmDecoder.TARGET_SAMPLE_RATE, featureDim = 80),
+                featConfig = FeatureConfig(sampleRate=AudioPcmDecoder.TARGET_SAMPLE_RATE, featureDim=80),
                 modelConfig = OfflineModelConfig(
                     whisper = OfflineWhisperModelConfig(
-                        encoder = model.encoder.absolutePath,
-                        decoder = model.decoder.absolutePath,
-                        language = "",
-                        task = "translate",
-                        enableSegmentTimestamps = true
+                        encoder=model.encoder.absolutePath, decoder=model.decoder.absolutePath,
+                        language="", task="translate", enableTokenTimestamps=true, enableSegmentTimestamps=true
                     ),
-                    tokens = model.tokens.absolutePath,
-                    numThreads = 2,
-                    provider = "cpu"
+                    tokens=model.tokens.absolutePath, numThreads=2, provider="cpu"
                 )
             )
-            val engine = OfflineRecognizer(config = config)
+            val engine = OfflineRecognizer(config=config)
             recognizer = engine
             val tasks = database.transcriptionTasks(sessionId)
-            for ((index, task) in tasks.withIndex()) {
-                if (isStopped) return Result.retry()
-                setForeground(foregroundInfo("Transcribing chunk " + (index + 1) + " of " + tasks.size))
-                val samples = AudioPcmDecoder.decode16kMono(task.audioPath)
-                val stream = engine.createStream()
-                val text = try {
-                    stream.acceptWaveform(samples, AudioPcmDecoder.TARGET_SAMPLE_RATE)
-                    engine.decode(stream)
-                    engine.getResult(stream).text.trim()
-                } finally {
-                    stream.release()
-                }
-                database.saveTranscriptChunk(task, text)
-                writeTranscript(database.transcriptText(sessionId), sessionId)
-                setProgress(androidx.work.Data.Builder()
-                    .putInt("completed", index + 1)
-                    .putInt("total", tasks.size)
-                    .build())
+            if (tasks.isEmpty() && database.transcribedChunkCount(sessionId)==0) {
+                throw IllegalStateException("No prepared audio chunks are available to transcribe.")
             }
-            database.updateJobState(sessionId, "TRANSCRIPTION_READY")
-            writeTranscript(database.transcriptText(sessionId), sessionId)
+            for ((index,task) in tasks.withIndex()) {
+                if (isStopped) {
+                    database.updateJobState(sessionId,"TRANSCRIPTION_PAUSED","Stopped before the next audio chunk.")
+                    return Result.retry()
+                }
+                setForeground(foregroundInfo("Transcribing chunk ${index+1} of ${tasks.size}"))
+                val samples = AudioPcmDecoder.decode16kMono(task.audioPath) { isStopped }
+                if (isStopped) throw CancellationException("Transcription was interrupted.")
+                val stream = engine.createStream()
+                val result = try {
+                    stream.acceptWaveform(samples,AudioPcmDecoder.TARGET_SAMPLE_RATE)
+                    engine.decode(stream)
+                    engine.getResult(stream)
+                } finally { stream.release() }
+                val timing = TranscriptTiming.encode(result.tokens,result.timestamps,task.sequence,task.startMs,task.endMs)
+                database.saveTranscriptChunk(task,result.text.trim(),timing)
+                writeExports(database,sessionId)
+                setProgress(androidx.work.Data.Builder().putInt("completed",index+1).putInt("total",tasks.size).build())
+            }
+            database.updateJobState(sessionId,"TRANSCRIPTION_READY")
+            writeExports(database,sessionId)
             Result.success()
+        } catch (cancelled: CancellationException) {
+            database.updateJobState(sessionId,"TRANSCRIPTION_PAUSED",cancelled.message)
+            throw cancelled
         } catch (error: Exception) {
-            database.updateJobState(sessionId, "TRANSCRIPTION_FAILED", error.message)
+            database.updateJobState(sessionId,"TRANSCRIPTION_FAILED",error.message)
             Result.failure()
         } finally {
             try { recognizer?.release() } catch (_: Exception) { }
@@ -82,36 +86,37 @@ class TranscribeSessionWorker(appContext: Context, params: WorkerParameters) :
     }
 
     private suspend fun foregroundInfo(message: String): ForegroundInfo {
-        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "LBN processing", NotificationManager.IMPORTANCE_LOW))
+        val manager=applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT>=Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID,"LBN processing",NotificationManager.IMPORTANCE_LOW))
         }
-        val notification: Notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("LBN Studio")
-            .setContentText(message)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .build()
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            ForegroundInfo(NOTIFICATION_ID, notification)
-        }
+        val notification: Notification=NotificationCompat.Builder(applicationContext,CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("LBN Studio")
+            .setContentText(message).setOngoing(true).setOnlyAlertOnce(true).build()
+        return if (Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q)
+            ForegroundInfo(NOTIFICATION_ID,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else ForegroundInfo(NOTIFICATION_ID,notification)
     }
 
-    private fun writeTranscript(content: String, sessionId: Long) {
-        val directory = File(applicationContext.filesDir, "lectures/" + sessionId).apply { mkdirs() }
-        val target = File(directory, "Transcript.txt")
-        val temporary = File(directory, "Transcript.txt.tmp")
-        temporary.writeText(content, Charsets.UTF_8)
-        if (target.exists() && !target.delete()) throw IllegalStateException("Could not replace transcript export.")
-        if (!temporary.renameTo(target)) throw IllegalStateException("Could not finalize transcript export.")
+    private fun writeExports(database: LectureDatabase, sessionId: Long) {
+        val dir=File(applicationContext.filesDir,"lectures/"+sessionId).apply { mkdirs() }
+        writeAtomically(File(dir,"Transcript.txt"),database.transcriptText(sessionId))
+        writeAtomically(File(dir,"Transcript.timing.json"),database.transcriptTimingJson(sessionId))
+    }
+
+    private fun writeAtomically(target: File, content: String) {
+        val temp=File(target.parentFile,target.name+".tmp")
+        FileOutputStream(temp).use { it.write(content.toByteArray(Charsets.UTF_8)); it.fd.sync() }
+        try {
+            Files.move(temp.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temp.toPath(),target.toPath(),StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     companion object {
-        const val KEY_SESSION_ID = "session_id"
-        private const val CHANNEL_ID = "lbn_processing"
-        private const val NOTIFICATION_ID = 7301
+        const val KEY_SESSION_ID="session_id"
+        private const val CHANNEL_ID="lbn_processing"
+        private const val NOTIFICATION_ID=7301
     }
 }

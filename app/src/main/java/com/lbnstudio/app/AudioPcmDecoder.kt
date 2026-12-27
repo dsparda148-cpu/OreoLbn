@@ -6,10 +6,12 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import java.io.File
 import java.nio.ByteOrder
+import android.os.SystemClock
+import java.util.concurrent.CancellationException
 
 /** Decodes one prepared audio chunk and converts it to 16 kHz mono float PCM. */
 object AudioPcmDecoder {
-    fun decode16kMono(path: String): FloatArray {
+    fun decode16kMono(path: String, shouldStop: () -> Boolean = { false }): FloatArray {
         require(File(path).isFile) { "Prepared audio chunk is missing." }
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
@@ -40,9 +42,12 @@ object AudioPcmDecoder {
             var encoding = AudioFormat.ENCODING_PCM_16BIT
             var inputDone = false
             var outputDone = false
+            var lastProgressAt = SystemClock.elapsedRealtime()
             val mono = FloatCollector()
 
             while (!outputDone) {
+                if (shouldStop()) throw CancellationException("Audio decoding was interrupted.")
+                if (SystemClock.elapsedRealtime()-lastProgressAt>30_000L) throw IllegalStateException("Audio decoder stalled for 30 seconds.")
                 if (!inputDone) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
@@ -57,6 +62,7 @@ object AudioPcmDecoder {
                             val pts = extractor.sampleTime.coerceAtLeast(0L)
                             codec.queueInputBuffer(inputIndex, 0, size, pts, extractor.sampleFlags)
                             extractor.advance()
+                            lastProgressAt = SystemClock.elapsedRealtime()
                         }
                     }
                 }
@@ -79,6 +85,7 @@ object AudioPcmDecoder {
                             output.position(info.offset)
                             output.limit(info.offset + info.size)
                             appendMono(output, info.size, channels, encoding, mono)
+                            lastProgressAt = SystemClock.elapsedRealtime()
                         }
                         outputDone = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         codec.releaseOutputBuffer(outputIndex, false)
@@ -111,6 +118,7 @@ object AudioPcmDecoder {
             else -> throw IllegalArgumentException("Unsupported decoded PCM encoding: " + encoding)
         }
         val frameBytes = bytesPerSample * channels
+        require(byteCount % frameBytes == 0) { "Decoder returned a partial PCM frame." }
         val frames = byteCount / frameBytes
         repeat(frames) {
             var sum = 0f

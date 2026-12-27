@@ -129,7 +129,7 @@ class MainActivity : Activity() {
                 return
             }
             val state = db.jobState(id)
-            if (state != "AUDIO_READY" && state != "TRANSCRIPTION_FAILED") {
+            if (state != "AUDIO_READY" && state != "TRANSCRIPTION_FAILED" && state != "TRANSCRIPTION_PAUSED") {
                 runOnUiThread { notice("Prepare audio chunks first. Current state: " + (state ?: "not prepared")) }
                 return
             }
