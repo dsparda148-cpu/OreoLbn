@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private val modelPickerCode = 4103
     private val notesModelPickerCode = 4104
     private val exportPickerCode = 4105
+    private val councilModelPickerCode = 4106
     private var pendingExportBytes: ByteArray? = null
     private var pendingExportMime: String? = null
     private var pendingExportName: String? = null
@@ -128,6 +129,19 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun isNotesModelReady(): Boolean =
             NotesModelFiles(this@MainActivity).isReady()
+
+        @JavascriptInterface fun installCouncilModel() {
+            runOnUiThread {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                startActivityForResult(intent, councilModelPickerCode)
+            }
+        }
+
+        @JavascriptInterface fun getCouncilModelCount(): Int =
+            CouncilModelRegistry(this@MainActivity).councilModels().size
 
         @JavascriptInterface fun installModel() {
             runOnUiThread {
@@ -490,6 +504,30 @@ class MainActivity : Activity() {
                     }
                 } catch (error: Exception) {
                     runOnUiThread { notice(error.message ?: "Notes model installation failed.") }
+                } finally { staging.delete() }
+            }
+            return
+        }
+        if (requestCode == councilModelPickerCode) {
+            if (resultCode != RESULT_OK || data?.data == null) return
+            val uri = data.data!!
+            io.execute {
+                val staging = File(cacheDir, "lbn-council-model-import.tmp")
+                try {
+                    val displayName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    } ?: "Council model"
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(staging).use { output -> input.copyTo(output); output.fd.sync() }
+                    } ?: throw IllegalStateException("Could not read the selected council model.")
+                    CouncilModelRegistry(this).install(staging, displayName)
+                    val count = CouncilModelRegistry(this).councilModels().size
+                    runOnUiThread {
+                        notice("Additional local council model installed and inference-tested. Council models available: $count.")
+                        web.evaluateJavascript("window.renderCouncilModelStatus && window.renderCouncilModelStatus($count)", null)
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread { notice(error.message ?: "Council model installation failed.") }
                 } finally { staging.delete() }
             }
             return
