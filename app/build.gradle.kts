@@ -26,4 +26,6 @@ dependencies {
     implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.4")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     testImplementation("junit:junit:4.13.2")
+    // Android platform org.json stubs throw in local JVM tests; use the real implementation.
+    testImplementation("org.json:json:20240303")
 }
