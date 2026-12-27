@@ -8,6 +8,31 @@ import java.io.File
 import java.nio.ByteBuffer
 
 /**
+ * MediaExtractor and MediaCodec use different flag namespaces. Convert explicitly
+ * before passing samples to MediaMuxer; encrypted samples cannot be copied by this
+ * clear-sample muxing path because their crypto metadata is not preserved here.
+ */
+internal object AudioSampleFlagMapper {
+    fun toCodecBufferFlags(sampleFlags: Int): Int {
+        require(sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED == 0) {
+            "Encrypted audio samples cannot be copied by the clear-audio segmenter."
+        }
+        val supportedFlags = MediaExtractor.SAMPLE_FLAG_SYNC or MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME
+        require(sampleFlags and supportedFlags.inv() == 0) {
+            "Unsupported audio sample flags: $sampleFlags"
+        }
+        var codecFlags = 0
+        if (sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+            codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+        }
+        if (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME != 0) {
+            codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+        }
+        return codecFlags
+    }
+}
+
+/**
  * Copies encoded audio samples into a standalone M4A segment. Seeking is sample/
  * sync-boundary dependent; the selected start is therefore best-effort.
  */
@@ -51,7 +76,7 @@ object AudioSegmenter {
                 val timestamp = extractor.sampleTime
                 if (timestamp < 0L || timestamp >= endUs) break
                 if (timestamp >= startUs) {
-                    info.set(0, size, timestamp - startUs, extractor.sampleFlags)
+                    info.set(0, size, timestamp - startUs, AudioSampleFlagMapper.toCodecBufferFlags(extractor.sampleFlags))
                     writer.writeSampleData(outTrack, buffer, info)
                     samples++
                 }
