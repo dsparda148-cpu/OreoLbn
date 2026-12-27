@@ -1,26 +1,131 @@
 package com.lbnstudio.app
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private lateinit var webView: WebView
+    private lateinit var web: WebView
+    private lateinit var db: LectureDatabase
+    private val io = Executors.newSingleThreadExecutor()
+    private var targetSession: Long? = null
+    private val pickerCode = 4102
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        webView = WebView(this)
-        webView.settings.javaScriptEnabled = true
-        webView.settings.domStorageEnabled = true
-        webView.webViewClient = WebViewClient()
-        setContentView(webView)
-        webView.loadUrl("file:///android_asset/index.html")
+        db = LectureDatabase(this)
+        web = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            webViewClient = WebViewClient()
+            addJavascriptInterface(Bridge(), "LBN")
+        }
+        setContentView(web)
+        web.loadUrl("file:///android_asset/index.html")
     }
 
-    @Deprecated("Deprecated in Android API")
-    override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) webView.goBack()
-        else super.onBackPressed()
+    inner class Bridge {
+        @JavascriptInterface fun createSession(title: String) {
+            io.execute {
+                val id = db.createSession(title)
+                runOnUiThread {
+                    web.evaluateJavascript("window.sessionCreated && window.sessionCreated($id)", null)
+                    refreshSessions()
+                }
+            }
+        }
+        @JavascriptInterface fun chooseAudio(id: Long) {
+            runOnUiThread {
+                if (db.status(id) != "OPEN") { notice("This session is closed."); return@runOnUiThread }
+                targetSession = id
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "audio/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                startActivityForResult(intent, pickerCode)
+            }
+        }
+        @JavascriptInterface fun finishSession(id: Long) {
+            io.execute {
+                val ok = db.finish(id)
+                runOnUiThread {
+                    notice(if (ok) "Lecture intake marked ready." else "Could not finish this session.")
+                    refreshSessions()
+                }
+            }
+        }
+        @JavascriptInterface fun refresh() = refreshSessions()
+    }
+
+    @Deprecated("Activity Result API migration is scheduled")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != pickerCode || resultCode != RESULT_OK || data == null) return
+        val sessionId = targetSession ?: return
+        targetSession = null
+        val uris = mutableListOf<Uri>()
+        data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
+            ?: data.data?.let { uris.add(it) }
+        io.execute {
+            var count = 0
+            val folder = File(filesDir, "lectures/" + sessionId).apply { mkdirs() }
+            for (uri in uris) {
+                try {
+                    val mime = contentResolver.getType(uri)
+                    if (mime != null && !mime.startsWith("audio/")) continue
+                    val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    } ?: "audio_part"
+                    val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100)
+                    val destination = File(folder, UUID.randomUUID().toString() + "_" + safe)
+                    val size = contentResolver.openInputStream(uri)?.use { input ->
+                        destination.outputStream().use { output -> input.copyTo(output) }
+                        destination.length()
+                    } ?: 0L
+                    if (size <= 0L) { destination.delete(); continue }
+                    db.addPart(sessionId, name, destination.absolutePath, mime, size)
+                    count++
+                } catch (_: Exception) { }
+            }
+            runOnUiThread {
+                notice(count.toString() + " of " + uris.size + " audio file(s) imported.")
+                refreshSessions()
+            }
+        }
+    }
+
+    private fun refreshSessions() {
+        io.execute {
+            val data = JSONArray()
+            db.sessions().forEach { s -> data.put(JSONObject().apply {
+                put("id", s.id); put("title", s.title); put("status", s.status); put("parts", s.parts)
+            }) }
+            runOnUiThread {
+                web.evaluateJavascript("window.renderSessions && window.renderSessions(" + JSONObject.quote(data.toString()) + ")", null)
+            }
+        }
+    }
+    private fun notice(message: String) {
+        web.evaluateJavascript("window.showNotice && window.showNotice(" + JSONObject.quote(message) + ")", null)
+    }
+    override fun onDestroy() {
+        io.shutdown()
+        web.removeJavascriptInterface("LBN")
+        web.destroy()
+        db.close()
+        super.onDestroy()
     }
 }

@@ -1,23 +1,27 @@
 # LBN Studio
 
-Private, local-first Android application for creating comprehensive Lecture-Based Notes (LBN 2) from lecture audio.
+Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
 ## Target device
-- Xiaomi Pad 6 · Android 14 · 8 GB RAM · 256 GB storage · Snapdragon 870
+Xiaomi Pad 6 · Android 14 · 8 GB RAM · 256 GB storage · Snapdragon 870.
+
+## Milestone 0.3.0 — Local audio intake
+- Native lecture session creation and listing.
+- SQLite-backed session and audio-part metadata.
+- Android document picker supports multiple audio files.
+- Selected audio is copied into private app storage, grouped by lecture.
+- Import order is recorded for each session.
+- Sessions can be marked ready to prevent accidental additions.
 
 ## Principles
 - Local-first processing; no cloud transcription or AI fallback.
-- Multiple ordered audio parts belong to an explicitly created lecture session.
-- Preserve lecturer explanations, examples, qualifications and academic detail.
+- Preserve lecturer explanations, examples and qualifications.
 - Personal-use application; no public service.
 - No automatic cloud backup or memory synchronisation.
-- Never trigger hosted CI workflows without explicit approval.
-
-## Current milestone
-Foundation 0.2.0 establishes the Kotlin Android shell and bundled WebView interface. Transcription, local model inference, Model Council, persistent background recovery and document export remain future milestones.
+- Do not trigger hosted CI workflows without explicit approval.
 
 ## Build
-Open in Android Studio and allow Gradle sync. This source milestone has not yet been compiled or validated on a device.
+Open in Android Studio and allow Gradle sync. Android Gradle Plugin 8.7.3 and Kotlin 2.0.21 are configured. This milestone has not yet been compiled or tested on a physical device.
 
 ## Privacy
-Audio is intended to remain in private app storage for local processing. External processing, cloud upload and automatic cloud backup are not part of the default design.
+Audio is copied to the app's private internal files directory. No broad shared-storage permission or upload is used. Automatic source-audio deletion after successful transcription is not implemented yet.
