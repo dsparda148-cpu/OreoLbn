@@ -210,7 +210,7 @@ class MainActivity : Activity() {
                 return
             }
             val state = db.jobState(id)
-            if (state != "STRUCTURE_READY" && state != "NOTES_FAILED" && state != "NOTES_PAUSED" && state != "NOTES_READY") {
+            if (state != "STRUCTURE_READY" && state != "NOTES_FAILED" && state != "NOTES_PAUSED" && state != "NOTES_READY" && state != "NOTES_AUDIT_FAILED" && state != "NOTES_AUDIT_PAUSED") {
                 runOnUiThread { notice("Build transcript structure before generating notes.") }
                 return
             }
@@ -223,6 +223,49 @@ class MainActivity : Activity() {
             runOnUiThread {
                 notice("Private on-device note generation queued.")
                 refreshSessions()
+            }
+        }
+
+
+        @JavascriptInterface fun auditNotes(id: Long) {
+            if (!NotesModelFiles(this@MainActivity).isReady()) {
+                runOnUiThread { notice("Import an offline notes model before auditing.") }
+                return
+            }
+            if (db.notesMarkdown(id) == null) {
+                runOnUiThread { notice("Generate complete notes before running the omission audit.") }
+                return
+            }
+            val request = OneTimeWorkRequestBuilder<NotesAuditWorker>()
+                .setInputData(Data.Builder().putLong(NotesAuditWorker.KEY_SESSION_ID, id).build())
+                .build()
+            WorkManager.getInstance(this@MainActivity).enqueueUniqueWork(
+                "lbn-audit-session-" + id, ExistingWorkPolicy.KEEP, request
+            )
+            runOnUiThread {
+                notice("Independent local omission audit queued. It will compare every transcript block with its linked notes.")
+                refreshSessions()
+            }
+        }
+
+        @JavascriptInterface fun viewSemanticAudit(id: Long) {
+            io.execute {
+                val content = db.semanticAuditMarkdown(id) ?: "No completed semantic audit is available yet."
+                runOnUiThread {
+                    web.evaluateJavascript("window.renderAudit && window.renderAudit(" + JSONObject.quote(content) + ")", null)
+                }
+            }
+        }
+
+        @JavascriptInterface fun exportSemanticAudit(id: Long) {
+            io.execute {
+                val content = db.semanticAuditMarkdown(id)
+                if (content == null) {
+                    runOnUiThread { notice("Run the semantic omission audit before exporting its report.") }
+                    return@execute
+                }
+                val base = safeExportName(db.sessions().firstOrNull { it.id == id }?.title ?: "Lecture")
+                launchExport(content.toByteArray(Charsets.UTF_8), "text/markdown", base + "_Semantic_Audit.md")
             }
         }
 

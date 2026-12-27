@@ -15,7 +15,7 @@ data class SessionRow(
     val plannedChunks: Int
 )
 
-class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 8) {
+class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 9) {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -29,6 +29,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         createTranscriptTable(db)
         createNotesFoundationTables(db)
         createNoteGenerationTable(db)
+        createNoteAuditTable(db)
     }
 
     private fun createNotesFoundationTables(db: SQLiteDatabase) {
@@ -56,6 +57,11 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         db.execSQL("CREATE INDEX transcript_part_order ON transcript_segments(audio_part_id,sequence)")
     }
 
+    private fun createNoteAuditTable(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE note_audit_batches (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES notes_documents(id) ON DELETE CASCADE, batch_index INTEGER NOT NULL, source_block_ids_json TEXT NOT NULL, state TEXT NOT NULL, output_json TEXT, error TEXT, updated_at INTEGER NOT NULL, UNIQUE(document_id,batch_index))")
+        db.execSQL("CREATE INDEX note_audit_document_order ON note_audit_batches(document_id,batch_index)")
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE audio_parts ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0")
         if (oldVersion < 3) createProcessingTables(db)
@@ -64,6 +70,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         else if (oldVersion < 6) db.execSQL("ALTER TABLE transcript_segments ADD COLUMN timing_json TEXT")
         if (oldVersion < 7) createNotesFoundationTables(db)
         if (oldVersion < 8) createNoteGenerationTable(db)
+        if (oldVersion < 9) createNoteAuditTable(db)
     }
 
     fun createSession(title: String): Long {
@@ -341,6 +348,8 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
             }
         }
 
+    data class NoteAuditBatchRecord(val index: Int, val sourceBlockIds: List<Int>, val state: String, val outputJson: String?)
+
     data class NoteBatchRecord(
         val index: Int, val sourceBlockIds: List<Int>, val state: String, val outputJson: String?
     )
@@ -578,6 +587,156 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
             }
             if (rows.isEmpty()) appendLine("No transcript structure blocks were found.")
         }
+    }
+
+
+    /** Loads every source block with the text of note sections linked to that block. */
+    fun noteAuditSources(sessionId: Long): List<NoteAuditSourceBlock> {
+        val database = readableDatabase
+        val structureIds = database.rawQuery(
+            "SELECT id,ordinal FROM transcript_structure WHERE session_id=? ORDER BY ordinal",
+            arrayOf(sessionId.toString())
+        ).use { c -> buildMap { while (c.moveToNext()) put(c.getInt(1) + 1, c.getLong(0)) } }
+        val sectionRows = database.rawQuery(
+            "SELECT ns.heading,ns.content,ns.source_structure_ids_json FROM note_sections ns " +
+                "JOIN notes_documents nd ON nd.id=ns.document_id WHERE nd.session_id=? AND nd.state='NOTES_READY' ORDER BY ns.ordinal",
+            arrayOf(sessionId.toString())
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val ids = org.json.JSONArray(c.getString(2))
+                    add(Triple(c.getString(0), c.getString(1), (0 until ids.length()).map { ids.getLong(it) }.toSet()))
+                }
+            }
+        }
+        return transcriptStructure(sessionId).map { unit ->
+            val structureId = structureIds[unit.ordinal + 1]
+            val mapped = sectionRows.filter { structureId != null && structureId in it.third }
+                .map { "### ${it.first}\n${it.second}" }
+            NoteAuditSourceBlock(unit.ordinal + 1, unit.audioPartPosition, unit.startMs, unit.endMs, unit.text, mapped)
+        }
+    }
+
+    fun prepareNoteAudit(sessionId: Long, batches: List<NoteAuditBatch>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val documentId = db.rawQuery(
+                "SELECT id FROM notes_documents WHERE session_id=? AND state='NOTES_READY'",
+                arrayOf(sessionId.toString())
+            ).use { if (it.moveToFirst()) it.getLong(0) else null }
+                ?: throw IllegalStateException("Generate complete notes before auditing.")
+            val existing = db.rawQuery(
+                "SELECT batch_index,source_block_ids_json FROM note_audit_batches WHERE document_id=? ORDER BY batch_index",
+                arrayOf(documentId.toString())
+            ).use { c -> buildList { while (c.moveToNext()) add(c.getInt(0) to c.getString(1)) } }
+            val expected = batches.map { it.index to org.json.JSONArray(it.sourceBlockIds).toString() }
+            if (existing != expected) {
+                db.delete("note_audit_batches", "document_id=?", arrayOf(documentId.toString()))
+                batches.forEach { batch ->
+                    val values = ContentValues().apply {
+                        put("document_id", documentId); put("batch_index", batch.index)
+                        put("source_block_ids_json", org.json.JSONArray(batch.sourceBlockIds).toString())
+                        put("state", "PENDING"); put("updated_at", System.currentTimeMillis())
+                    }
+                    db.insertOrThrow("note_audit_batches", null, values)
+                }
+            } else {
+                db.execSQL("UPDATE note_audit_batches SET state='PENDING',error=NULL,updated_at=? WHERE document_id=? AND state!='COMPLETE'",
+                    arrayOf(System.currentTimeMillis(), documentId))
+            }
+            db.delete("verification_records", "document_id=? AND scope='SEMANTIC_OMISSION'",
+                arrayOf(documentId.toString()))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun noteAuditBatches(sessionId: Long): List<NoteAuditBatchRecord> =
+        readableDatabase.rawQuery(
+            "SELECT b.batch_index,b.source_block_ids_json,b.state,b.output_json FROM note_audit_batches b " +
+                "JOIN notes_documents d ON d.id=b.document_id WHERE d.session_id=? ORDER BY b.batch_index",
+            arrayOf(sessionId.toString())
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val ids = org.json.JSONArray(c.getString(1))
+                    add(NoteAuditBatchRecord(c.getInt(0), (0 until ids.length()).map { ids.getInt(it) },
+                        c.getString(2), if (c.isNull(3)) null else c.getString(3)))
+                }
+            }
+        }
+
+    fun markNoteAuditBatchRunning(sessionId: Long, index: Int) {
+        val values = ContentValues().apply {
+            put("state", "RUNNING"); putNull("error"); put("updated_at", System.currentTimeMillis())
+        }
+        check(writableDatabase.update("note_audit_batches", values,
+            "batch_index=? AND document_id=(SELECT id FROM notes_documents WHERE session_id=?)",
+            arrayOf(index.toString(), sessionId.toString())) == 1)
+    }
+
+    fun completeNoteAuditBatch(sessionId: Long, index: Int, output: String) {
+        val values = ContentValues().apply {
+            put("state", "COMPLETE"); put("output_json", output); putNull("error")
+            put("updated_at", System.currentTimeMillis())
+        }
+        check(writableDatabase.update("note_audit_batches", values,
+            "batch_index=? AND document_id=(SELECT id FROM notes_documents WHERE session_id=?)",
+            arrayOf(index.toString(), sessionId.toString())) == 1)
+    }
+
+    fun failNoteAuditBatch(sessionId: Long, index: Int, error: String?) {
+        val values = ContentValues().apply {
+            put("state", "FAILED"); put("error", error?.take(500)); put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.update("note_audit_batches", values,
+            "batch_index=? AND document_id=(SELECT id FROM notes_documents WHERE session_id=?)",
+            arrayOf(index.toString(), sessionId.toString()))
+    }
+
+    fun saveSemanticAudit(sessionId: Long, findings: List<NoteAuditFinding>) {
+        val documentId = readableDatabase.rawQuery(
+            "SELECT id FROM notes_documents WHERE session_id=? AND state='NOTES_READY'",
+            arrayOf(sessionId.toString())
+        ).use { if (it.moveToFirst()) it.getLong(0) else null }
+            ?: throw IllegalStateException("Completed notes document is missing.")
+        val json = org.json.JSONArray().apply {
+            findings.forEach { finding ->
+                put(org.json.JSONObject().apply {
+                    put("block_id", finding.blockId); put("status", finding.status)
+                    put("missing_details", org.json.JSONArray(finding.missingDetails))
+                    put("unsupported_claims", org.json.JSONArray(finding.unsupportedClaims))
+                    put("rationale", finding.rationale)
+                })
+            }
+        }
+        val clean = findings.all { it.status == "PRESERVED" && it.unsupportedClaims.isEmpty() }
+        val values = ContentValues().apply {
+            put("document_id", documentId); put("scope", "SEMANTIC_OMISSION")
+            put("status", if (clean) "NO_ISSUES_FLAGGED" else "REVIEW_REQUIRED")
+            put("findings_json", json.toString()); put("verifier", "Local LiteRT-LM semantic comparison")
+            put("created_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertOrThrow("verification_records", null, values)
+    }
+
+    fun semanticAuditMarkdown(sessionId: Long): String? {
+        val jsonText = readableDatabase.rawQuery(
+            "SELECT findings_json FROM verification_records vr JOIN notes_documents nd ON nd.id=vr.document_id " +
+                "WHERE nd.session_id=? AND vr.scope='SEMANTIC_OMISSION' ORDER BY vr.created_at DESC LIMIT 1",
+            arrayOf(sessionId.toString())
+        ).use { if (it.moveToFirst()) it.getString(0) else null } ?: return null
+        val array = org.json.JSONArray(jsonText)
+        val findings = (0 until array.length()).map { i ->
+            val item = array.getJSONObject(i)
+            fun readList(key: String): List<String> {
+                val values = item.getJSONArray(key)
+                return (0 until values.length()).map { values.getString(it) }
+            }
+            NoteAuditFinding(item.getInt("block_id"), item.getString("status"),
+                readList("missing_details"), readList("unsupported_claims"), item.getString("rationale"))
+        }
+        return NoteAuditPipeline.report(findings)
     }
 
     fun transcribedChunkCount(sessionId: Long): Int =

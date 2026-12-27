@@ -2,7 +2,7 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 1.4.0
+## Current foundation — 1.5.0
 - Ordered lecture sessions and private audio intake.
 - Durable audio chunk preparation with per-chunk checkpoints.
 - sherpa-onnx v2.0.4 Android runtime integration.
@@ -26,6 +26,12 @@ Private, local-first Android application for comprehensive Lecture-Based Notes (
 - Strict JSON response validation rejects missing/unknown source IDs and sections that fail to map every source block.
 - Generated notes include detailed sections, Key Points, Active Recall Q&A, and flagged uncertainties; SQLite coverage records map every source block to a note section.
 - Unit tests cover overlap de-duplication, source mapping, block ordering/splitting, invalid timing, notes batch preservation, required output sections and incomplete-coverage rejection.
+
+## Semantic omission audit — 1.5.0
+- Adds a user-triggered, fully local second-pass comparison between every transcript structure block and the note-section text linked to that block.
+- Audit output classifies each block as PRESERVED, PARTIAL, or OMITTED; records potentially missing details and potentially unsupported note claims; and requires exactly one validated result per source block.
+- Audit batches are checkpointed in SQLite and can resume after interruption. Reports are persisted as verification records and can be viewed or exported as Markdown.
+- A clean report means the local model did not flag an issue; it is not proof of completeness or external factual verification. Human review against the original transcript/audio remains necessary.
 
 ## Local exports and source-coverage audit — 1.4.0
 - Export complete notes as Markdown or paginated PDF through Android's document picker.
@@ -74,4 +80,4 @@ Whisper tiny is an initial engine baseline, not a quality guarantee for every la
 - Hosted CI workflows must not be triggered without explicit approval.
 
 ## Build and validation
-Open in Android Studio and allow Gradle sync. sherpa-onnx resolves from JitPack. Android Gradle Plugin 8.10.0 and Kotlin 2.2.10 are configured; Gradle 8.11.1 or newer is required. The 1.4.0 source milestone has not yet been compiled or device-tested. Unit tests are included but have not yet been run. Validate dependency resolution, LiteRT-LM model loading and generation, JSON response compatibility, Whisper translation quality, token timestamp availability, codec coverage, foreground execution, memory use, interruption recovery and model replacement on-device before relying on it.
+Open in Android Studio and allow Gradle sync. sherpa-onnx resolves from JitPack. Android Gradle Plugin 8.10.0 and Kotlin 2.2.10 are configured; Gradle 8.11.1 or newer is required. The 1.5.0 source milestone has not yet been compiled or device-tested. Unit tests are included but have not yet been run. Validate dependency resolution, LiteRT-LM model loading and generation, JSON response compatibility, Whisper translation quality, token timestamp availability, codec coverage, foreground execution, memory use, interruption recovery and model replacement on-device before relying on it.

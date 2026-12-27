@@ -59,4 +59,33 @@ class NoteGenerationPipelineTest {
         } catch (_: IllegalArgumentException) { }
     }
 
+    @Test fun semanticAuditBatchesPreserveEverySourceBlock() {
+        val blocks = (1..12).map { id ->
+            NoteAuditSourceBlock(id, 1, id * 1000L, id * 1000L + 900L,
+                "Transcript detail $id. " + "context ".repeat(90), listOf("Mapped note detail $id."))
+        }
+        val batches = NoteAuditPipeline.createBatches(blocks)
+        assertEquals((1..12).toList(), batches.flatMap { it.sourceBlockIds })
+        assertEquals(batches.indices.toList(), batches.map { it.index })
+    }
+
+    @Test fun semanticAuditRejectsMissingAndInventedBlockIds() {
+        val raw = """{"results":[{"block_id":1,"status":"PRESERVED","missing_details":[],"unsupported_claims":[],"rationale":"All key details are represented."}]}"""
+        assertEquals(1, NoteAuditPipeline.parseAndValidate(raw, setOf(1)).findings.size)
+        try {
+            NoteAuditPipeline.parseAndValidate(raw, setOf(1, 2))
+            throw AssertionError("Expected missing audit block to be rejected.")
+        } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun semanticAuditReportSeparatesOmissionsAndUnsupportedClaims() {
+        val report = NoteAuditPipeline.report(listOf(
+            NoteAuditFinding(1, "PRESERVED", emptyList(), emptyList(), "Details align."),
+            NoteAuditFinding(2, "PARTIAL", listOf("The lecturer's counterexample."), listOf("An added date."), "Some detail is absent.")
+        ))
+        assertTrue(report.contains("REVIEW REQUIRED"))
+        assertTrue(report.contains("Potentially missing details"))
+        assertTrue(report.contains("Potentially unsupported note claims"))
+        assertTrue(report.contains("not a guarantee of completeness"))
+    }
 }
