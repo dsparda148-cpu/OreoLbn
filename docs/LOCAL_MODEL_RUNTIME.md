@@ -1,20 +1,24 @@
 # Local model runtime architecture
 
-## Runtime selection
-Detailed note generation supports two local backends:
-- LiteRT-LM (.litertlm), the established default.
-- llama.cpp (GGUF), experimental and selectable only after a successful local smoke test matching the installed model's SHA-256.
+## Stage routing
+The common NotesRuntimeRouter serves:
+- Detailed notes generation.
+- Semantic omission auditing.
+- Transcript-grounded correction proposals.
 
-Both are behind NotesRuntimeRouter. The notes-generation worker does not call either inference engine directly.
+Each stage uses LiteRT-LM (.litertlm) or experimental llama.cpp (GGUF). LiteRT-LM remains the default. llama.cpp is selectable only after a local smoke test for the exact installed GGUF SHA-256.
 
 ## Run integrity
-Before WorkManager queues a run, NotesRuntimeSelection freezes the chosen runtime ID and exact model SHA-256 for that lecture session in app-private SharedPreferences. A paused/failed run validates both before resuming. Missing or changed model bytes block recovery; no fallback or model substitution occurs. Starting a fresh run from NOTES_READY captures the currently selected runtime again.
+Generation retains its original per-session runtime and SHA-256 assignment. Audit and correction have independent per-session stage assignments, also frozen by runtime ID and model SHA-256. A resumed stage validates the exact same model bytes; missing, unknown or changed assignments block recovery rather than silently switching engines. A fresh audit after a completed audit can capture the currently selected runtime. Correction keeps its first assignment for the session so WorkManager retries cannot change models mid-task.
 
-## Execution
-Both backends process prompts sequentially. llama.cpp creates one native model/context for the batch sequence, reuses it for each batch and releases it at completion. The pinned C API supports a finite set of built-in chat templates rather than arbitrary Jinja templates; unsupported templates fall back to a plain system/user prompt, which can reduce instruction-following quality and must be checked during model acceptance. Each completed batch still passes the existing strict JSON and source-block coverage validation before its SQLite checkpoint is accepted.
+## Local execution ledger
+filesDir/reports/runtime-execution.jsonl is an append-only, local-only stage ledger. Each batch records UTC timestamp, session ID, stage, runtime, model SHA-256, runtime version, prompt version, batch index, prompt character count, output character count, elapsed milliseconds and outcome/error class. It never records transcript text, prompt text, model output, audio, filenames or personal device details. This is execution observability, not model-quality scoring. The file can grow over time; no automatic deletion policy is currently imposed.
 
-## Scope
-This milestone routes detailed note generation only. Semantic omission audit, correction proposals, benchmark harness and council remain on their established LiteRT-LM paths. Their migration requires explicit role-specific runtime assignments, frozen model identities and independent tests; it is not implied by this router.
+## Council boundary
+The two-model fidelity/skeptical-claim council deliberately remains on its existing sequential LiteRT-LM path. Each reviewer uses a distinct imported model file and existing independently checkpointed output. The single-model stage router does not substitute one engine/model for either reviewer. Multi-runtime council support needs a separate role-level assignment and dual-model recovery design.
 
-## Privacy and limits
-All model files and run metadata stay in app-private storage. No Internet permission, cloud fallback, automatic download or telemetry is introduced. llama.cpp is CPU-first and experimental. Long JNI inference calls cannot be interrupted mid-token by WorkManager; cancellation is observed between batches. Memory use, thermal behavior, prompt limits and output fidelity require real-device validation.
+## Execution and limitations
+Both stage engines process batches sequentially. llama.cpp creates one native model/context for a batch sequence and releases it afterward. The pinned C API supports a finite set of built-in chat templates rather than arbitrary Jinja templates; unsupported templates use a plain system/user prompt fallback, which can reduce instruction-following quality and must be checked during model acceptance. Long JNI inference calls cannot be interrupted mid-token; cancellation is observed between batches.
+
+## Privacy
+Model files, checkpoints, stage assignments and ledger remain in app-private storage. No Internet permission, cloud fallback, automatic model download or external telemetry is introduced. No lecture content is written to the execution ledger.

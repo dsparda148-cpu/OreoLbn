@@ -2,7 +2,16 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 2.4.0
+## Current foundation — 2.5.0
+
+- Routes detailed notes generation, semantic omission auditing and correction suggestions through the same local LiteRT-LM / llama.cpp runtime router.
+- Audit and correction stages freeze their own runtime ID and exact model SHA-256 per lecture session. Interrupted work cannot silently resume on a different model.
+- Adds a private append-only JSONL execution ledger with session/stage, runtime/model fingerprint, prompt version, batch index, character counts, elapsed time and outcome. Transcript, prompt and generated text are never written to the ledger.
+- LiteRT-LM remains the established default. llama.cpp remains experimental and requires its matching local smoke test.
+- The independent two-model council intentionally remains on its existing two distinct LiteRT-LM files; its role-specific frozen model assignments and checkpoints are not replaced by the single-model stage router.
+- No cloud inference, external telemetry, model downloads or automatic fallback.
+
+## Previous foundation — 2.4.0
 
 - Adds a common local notes-runtime router with selectable LiteRT-LM and llama.cpp backends.
 - Connects GGUF/llama.cpp to the real detailed-notes generation worker; the model is loaded once per batch sequence and released afterward.

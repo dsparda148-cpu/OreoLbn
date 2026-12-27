@@ -16,6 +16,13 @@ class NotesRuntimeSelectionTest {
         assertThrows(IllegalStateException::class.java) { NotesRuntimeKind.fromFrozenId("unknown") }
         assertThrows(IllegalStateException::class.java) { NotesRuntimeKind.fromFrozenId(null) }
     }
+    @Test fun runtimeStagesHaveStableDistinctIds() {
+        assertEquals("notes_generation",NotesRuntimeStage.NOTES_GENERATION.id)
+        assertEquals("semantic_audit",NotesRuntimeStage.SEMANTIC_AUDIT.id)
+        assertEquals("correction",NotesRuntimeStage.CORRECTION.id)
+        assertEquals("semantic-audit-v2",NotesRuntimeStage.fromId("semantic_audit").promptVersion)
+        assertThrows(IllegalStateException::class.java) { NotesRuntimeStage.fromId("unknown") }
+    }
     @Test fun frozenModelFingerprintMustMatchExactly() {
         validateFrozenRuntimeFingerprint("abc123","abc123")
         assertThrows(IllegalArgumentException::class.java) { validateFrozenRuntimeFingerprint("abc123","different") }
