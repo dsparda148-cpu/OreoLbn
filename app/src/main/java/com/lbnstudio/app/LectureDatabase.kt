@@ -660,8 +660,6 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 db.execSQL("UPDATE note_audit_batches SET state='PENDING',error=NULL,updated_at=? WHERE document_id=? AND state!='COMPLETE'",
                     arrayOf(System.currentTimeMillis(), documentId))
             }
-            db.delete("verification_records", "document_id=? AND scope='SEMANTIC_OMISSION'",
-                arrayOf(documentId.toString()))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -732,7 +730,14 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
             put("findings_json", json.toString()); put("verifier", "Local LiteRT-LM semantic comparison")
             put("created_at", System.currentTimeMillis())
         }
-        writableDatabase.insertOrThrow("verification_records", null, values)
+        val writeDb = writableDatabase
+        writeDb.beginTransaction()
+        try {
+            writeDb.delete("verification_records", "document_id=? AND scope='SEMANTIC_OMISSION'",
+                arrayOf(documentId.toString()))
+            writeDb.insertOrThrow("verification_records", null, values)
+            writeDb.setTransactionSuccessful()
+        } finally { writeDb.endTransaction() }
     }
 
     fun semanticAuditMarkdown(sessionId: Long): String? {
