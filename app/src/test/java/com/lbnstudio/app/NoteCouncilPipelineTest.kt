@@ -2,6 +2,7 @@ package com.lbnstudio.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class NoteCouncilPipelineTest {
  private fun raw(id:Int=1,omissions:String="[]",unsupported:String="[]") =
@@ -40,5 +41,21 @@ class NoteCouncilPipelineTest {
   assertTrue(report.contains("Fidelity-only concerns: **1**"))
   assertTrue(report.contains("Critical-review-only concerns: **1**"))
   assertTrue(report.contains("two distinct local model files"))
+ }
+
+ @Test fun councilAssignmentRejectsUsingSameModelTwice(){
+  val models=listOf(CouncilModelEntry("a","Model A",File("a")),CouncilModelEntry("b","Model B",File("b")))
+  try{validateCouncilModelAssignment(models,CouncilModelAssignment("a","a"));org.junit.Assert.fail("Expected duplicate role rejection")}
+  catch(expected:IllegalArgumentException){assertTrue(expected.message!!.contains("different model files"))}
+ }
+ @Test fun councilAssignmentRejectsMissingModel(){
+  val models=listOf(CouncilModelEntry("a","Model A",File("a")),CouncilModelEntry("b","Model B",File("b")))
+  try{validateCouncilModelAssignment(models,CouncilModelAssignment("a","missing"));org.junit.Assert.fail("Expected missing model rejection")}
+  catch(expected:IllegalArgumentException){assertTrue(expected.message!!.contains("still be installed"))}
+ }
+ @Test fun councilAssignmentAcceptsTwoDistinctInstalledModels(){
+  val models=listOf(CouncilModelEntry("a","Model A",File("a")),CouncilModelEntry("b","Model B",File("b")))
+  val result=validateCouncilModelAssignment(models,CouncilModelAssignment("b","a"))
+  assertEquals("b",result.fidelityModelId);assertEquals("a",result.criticalModelId)
  }
 }

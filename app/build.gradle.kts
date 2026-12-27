@@ -12,8 +12,8 @@ android {
         applicationId = "com.lbnstudio.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.0.0"
+        versionCode = 19
+        versionName = "2.1.0"
     }
 }
 

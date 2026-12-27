@@ -26,8 +26,13 @@ class NotesCouncilWorker(appContext: Context, params: WorkerParameters) :
             check(models.size >= 2) {
                 "A genuine multi-model council needs two different installed local models. Import an additional council model first."
             }
-            val firstModel = models[0]
-            val secondModel = models[1]
+            val previous = database.jobState(sessionId)
+            val assignment = CouncilModelSelection(applicationContext)
+                .assignmentForSession(sessionId, models, freshRun = previous == "NOTES_READY")
+            val firstModel = models.firstOrNull { it.id == assignment.fidelityModelId }
+                ?: error("The assigned fidelity model is unavailable.")
+            val secondModel = models.firstOrNull { it.id == assignment.criticalModelId }
+                ?: error("The assigned skeptical-claim model is unavailable.")
             check(firstModel.file.canonicalPath != secondModel.file.canonicalPath) {
                 "Council reviewers must use different model files."
             }
@@ -39,7 +44,6 @@ class NotesCouncilWorker(appContext: Context, params: WorkerParameters) :
             val batches = NoteAuditPipeline.createBatches(blocks)
             check(batches.isNotEmpty()) { "No council batches could be created." }
 
-            val previous = database.jobState(sessionId)
             database.prepareNoteCouncil(sessionId, batches, forceFresh = previous == "NOTES_READY")
             database.updateJobState(sessionId, "NOTES_COUNCIL_REVIEWING")
             setForeground(foregroundInfo("Preparing two-model local review council"))

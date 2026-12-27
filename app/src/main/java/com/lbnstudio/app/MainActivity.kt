@@ -143,6 +143,39 @@ class MainActivity : Activity() {
         @JavascriptInterface fun getCouncilModelCount(): Int =
             CouncilModelRegistry(this@MainActivity).councilModels().size
 
+        @JavascriptInterface fun getCouncilModelsJson(): String {
+            val models = CouncilModelRegistry(this@MainActivity).councilModels()
+            val assignment = CouncilModelSelection(this@MainActivity).current(models)
+            val array = JSONArray()
+            models.forEach { model ->
+                array.put(JSONObject()
+                    .put("id", model.id)
+                    .put("name", model.displayName)
+                    .put("sizeBytes", model.file.length()))
+            }
+            return JSONObject()
+                .put("models", array)
+                .put("fidelityModelId", assignment?.fidelityModelId ?: "")
+                .put("criticalModelId", assignment?.criticalModelId ?: "")
+                .toString()
+        }
+
+        @JavascriptInterface fun setCouncilModels(fidelityModelId: String, criticalModelId: String): Boolean {
+            return try {
+                val models = CouncilModelRegistry(this@MainActivity).councilModels()
+                CouncilModelSelection(this@MainActivity)
+                    .setCurrent(models, fidelityModelId, criticalModelId)
+                runOnUiThread {
+                    notice("Council reviewer assignments saved. Interrupted sessions retain their original model pair.")
+                    web.evaluateJavascript("window.refreshCouncilModels && window.refreshCouncilModels()", null)
+                }
+                true
+            } catch (error: Exception) {
+                runOnUiThread { notice(error.message ?: "Could not save council model assignments.") }
+                false
+            }
+        }
+
         @JavascriptInterface fun installModel() {
             runOnUiThread {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -264,8 +297,10 @@ class MainActivity : Activity() {
 
 
         @JavascriptInterface fun runNoteCouncil(id: Long) {
-            if (CouncilModelRegistry(this@MainActivity).councilModels().size < 2) {
-                runOnUiThread { notice("Import a second, different local .litertlm model before running the genuine multi-model council.") }
+            val availableModels = CouncilModelRegistry(this@MainActivity).councilModels()
+            if (availableModels.size < 2 ||
+                CouncilModelSelection(this@MainActivity).current(availableModels) == null) {
+                runOnUiThread { notice("Install and assign two different local .litertlm models before running the council.") }
                 return
             }
             if (db.notesMarkdown(id) == null) { runOnUiThread { notice("Generate complete notes before running the council.") }; return }
@@ -524,7 +559,7 @@ class MainActivity : Activity() {
                     val count = CouncilModelRegistry(this).councilModels().size
                     runOnUiThread {
                         notice("Additional local council model installed and inference-tested. Council models available: $count.")
-                        web.evaluateJavascript("window.renderCouncilModelStatus && window.renderCouncilModelStatus($count)", null)
+                        web.evaluateJavascript("window.refreshCouncilModels && window.refreshCouncilModels()", null)
                     }
                 } catch (error: Exception) {
                     runOnUiThread { notice(error.message ?: "Council model installation failed.") }

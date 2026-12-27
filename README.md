@@ -2,7 +2,7 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 2.0.0
+## Current foundation — 2.1.0
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
@@ -13,6 +13,14 @@ Private, local-first Android application for comprehensive Lecture-Based Notes (
 - Models are loaded sequentially; LiteRT-LM engines close between passes to reduce simultaneous memory pressure. An interrupted second pass can resume without rerunning the completed first pass.
 - Council reports identify the actual model names used. Different models reduce shared-model coupling but do not prove statistical independence, factual correctness or completeness.
 - No model weights are bundled or downloaded. Users choose each model file; all inference and model storage remain local. Existing 1.9.0 reports remain readable.
+
+## Model assignment and run integrity — 2.1.0
+- Adds explicit user assignment of installed local models to the fidelity and skeptical-claim reviewer roles. The same model cannot fill both roles.
+- Model choices persist locally. Each lecture session freezes its model pair when a council run begins; paused or failed sessions resume with that same pair rather than silently switching models under saved checkpoints.
+- A fresh council run after a completed report uses the currently selected pair. If a model required by an interrupted run is missing, resume is blocked with a recovery explanation rather than mixing model outputs.
+- The council panel lists installed model names and file sizes and exposes the current role assignments.
+- Adds focused unit tests for distinct-model enforcement, missing-model rejection and valid role assignments.
+- This is explicit user-controlled assignment, not automatic capability ranking. LBN does not claim to infer model quality or context capacity from filenames or file size.
 
 ## Current foundation — 1.5.0
 - Ordered lecture sessions and private audio intake.
@@ -124,4 +132,4 @@ Whisper tiny is an initial engine baseline, not a quality guarantee for every la
 - Hosted CI workflows must not be triggered without explicit approval.
 
 ## Build and validation
-Open in Android Studio and allow Gradle sync. sherpa-onnx resolves from JitPack. Android Gradle Plugin 8.10.0 and Kotlin 2.2.10 are configured; Gradle 8.11.1 or newer is required. The 2.0.0 source milestone has not yet been compiled or device-tested. The council pipeline tests are included but have not been executed. Unit tests are included but have not yet been run. Validate dependency resolution, LiteRT-LM model loading and generation, JSON response compatibility, Whisper translation quality, token timestamp availability, codec coverage, foreground execution, memory use, interruption recovery and model replacement on-device before relying on it.
+Open in Android Studio and allow Gradle sync. sherpa-onnx resolves from JitPack. Android Gradle Plugin 8.10.0 and Kotlin 2.2.10 are configured; Gradle 8.11.1 or newer is required. The 2.1.0 source milestone has not yet been compiled or device-tested. New model-assignment tests are included but have not been executed. Unit tests are included but have not yet been run. Validate dependency resolution, LiteRT-LM model loading and generation, JSON response compatibility, Whisper translation quality, token timestamp availability, codec coverage, foreground execution, memory use, interruption recovery and model replacement on-device before relying on it.

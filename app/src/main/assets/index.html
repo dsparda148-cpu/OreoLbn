@@ -5,7 +5,15 @@
 </style></head><body>
 <header><small>Private · Local-first</small><h1>LBN Studio</h1><p>Build comprehensive lecture notes while preserving explanations and academic detail.</p><span class="tag">Offline transcription · 2.0.0</span></header>
 <section class="panel"><h2>Create lecture session</h2><p>Keep each lecture isolated. Add its audio parts in their intended order.</p><input id="title" maxlength="120" placeholder="Lecture title (e.g. Modern History — Session 01)"><button onclick="createSession()">Create session</button><div id="notice" role="status" aria-live="polite"></div></section>
-<section class="panel"><h2>Offline notes model</h2><p id="notesModelStatus" class="muted">Checking local notes model…</p><p class="muted">Import a compatible .litertlm model file. LBN validates it with a local inference smoke test before activation. Model files remain in private app storage; no cloud inference or automatic model download.</p><button class="secondary" onclick="installNotesModel()">Import / replace notes model</button><p id="councilModelStatus" class="muted">Checking distinct local council models…</p><p class="muted">A genuine multi-model council requires at least two different .litertlm files. The notes model is the first reviewer; import a second model below. Review passes run sequentially to release model memory between them.</p><button class="secondary" onclick="installCouncilModel()">Import additional council model</button></section>
+<section class="panel"><h2>Offline notes model</h2><p id="notesModelStatus" class="muted">Checking local notes model…</p><p class="muted">Import a compatible .litertlm model file. LBN validates it with a local inference smoke test before activation. Model files remain in private app storage; no cloud inference or automatic model download.</p><button class="secondary" onclick="installNotesModel()">Import / replace notes model</button><p id="councilModelStatus" class="muted">Checking distinct local council models…</p><p class="muted">A genuine multi-model council requires at least two different .litertlm files. The notes model is the first reviewer; import a second model below. Review passes run sequentially to release model memory between them.</p><button class="secondary" onclick="installCouncilModel()">Import additional council model</button>
+<hr style="border:0;border-top:1px solid #353641;margin:18px 0">
+<h3>Reviewer model assignments</h3>
+<p class="muted">Choose which installed local model performs each role. A model cannot be assigned to both roles. Interrupted sessions keep their original assignments when resumed.</p>
+<label for="fidelityModelSelect">Fidelity reviewer</label><select id="fidelityModelSelect" style="display:block;width:100%;padding:12px;margin:7px 0 14px;background:#111219;color:#eee;border:1px solid #41424e;border-radius:10px"></select>
+<label for="criticalModelSelect">Skeptical-claim reviewer</label><select id="criticalModelSelect" style="display:block;width:100%;padding:12px;margin:7px 0 14px;background:#111219;color:#eee;border:1px solid #41424e;border-radius:10px"></select>
+<button class="secondary" onclick="saveCouncilModels()">Save reviewer assignments</button>
+<p id="councilAssignmentStatus" class="muted">Loading model assignments…</p>
+</section>
 <section class="panel"><h2>Offline speech model</h2><p id="modelStatus" class="muted">Checking local model files…</p><p class="muted">Install the multilingual Whisper tiny model once. Download and extract the official sherpa-onnx model archive, then select its encoder, decoder and tokens files. No model download or cloud processing happens inside this app.</p><button class="secondary" onclick="installModel()">Install / replace model files</button></section>
 <section class="panel" id="transcriptPanel" hidden><h2>Transcript</h2><button class="secondary" onclick="document.getElementById('transcriptPanel').hidden=true">Close transcript</button><pre id="transcriptText" style="white-space:pre-wrap;overflow-wrap:anywhere;color:#eee;line-height:1.55;font: .9rem/1.6 ui-monospace,monospace"></pre></section>
 <section class="panel" id="structurePanel" hidden><h2>Transcript structure</h2><p class="muted">Source-mapped blocks. This pass does not rewrite or summarize the transcript.</p><button class="secondary" onclick="document.getElementById('structurePanel').hidden=true">Close structure</button><pre id="structureText" style="white-space:pre-wrap;overflow-wrap:anywhere;color:#eee;line-height:1.55;font: .9rem/1.6 ui-monospace,monospace"></pre></section>
@@ -61,6 +69,28 @@ function installModel(){window.LBN&&window.LBN.installModel()}
 function installNotesModel(){window.LBN&&window.LBN.installNotesModel()}
 function installCouncilModel(){window.LBN&&window.LBN.installCouncilModel()}
 function renderCouncilModelStatus(count){const el=document.getElementById("councilModelStatus");if(el)el.textContent=count+" distinct local model(s) installed. "+(count>=2?"Multi-model council ready.":"Import one more different model to enable the genuine multi-model council.")}
+function refreshCouncilModels(){
+ if(!window.LBN||!window.LBN.getCouncilModelsJson)return;
+ try{
+  const data=JSON.parse(window.LBN.getCouncilModelsJson()),models=data.models||[];
+  const fidelity=document.getElementById("fidelityModelSelect"),critical=document.getElementById("criticalModelSelect");
+  [fidelity,critical].forEach(select=>{
+   const previous=select.value;select.innerHTML="";
+   models.forEach(model=>{const option=document.createElement("option");option.value=model.id;option.textContent=model.name+" · "+(model.sizeBytes/1048576).toFixed(1)+" MB";select.appendChild(option)});
+   if(previous&&models.some(model=>model.id===previous))select.value=previous;
+  });
+  fidelity.value=data.fidelityModelId||"";
+  critical.value=data.criticalModelId||"";
+  document.getElementById("councilAssignmentStatus").textContent=models.length<2?"Install at least two different model files to configure the council.":(data.fidelityModelId&&data.criticalModelId?"Current assignments loaded.":"Choose two different models and save the assignments.");
+  renderCouncilModelStatus(models.length);
+ }catch(error){document.getElementById("councilAssignmentStatus").textContent="Could not load local model assignments."}
+}
+function saveCouncilModels(){
+ const fidelity=document.getElementById("fidelityModelSelect").value,critical=document.getElementById("criticalModelSelect").value;
+ if(!fidelity||!critical){showNotice("Install two different local models first.");return}
+ if(fidelity===critical){showNotice("Choose different models for the two reviewer roles.");return}
+ if(window.LBN&&window.LBN.setCouncilModels(fidelity,critical))showNotice("Reviewer assignments saved locally.");
+}
 function renderNotesModelStatus(ready){document.getElementById("notesModelStatus").textContent=ready?"Offline notes model installed.":"No notes model installed. Import a .litertlm file to enable local note generation."}
 function transcribe(id){window.LBN&&window.LBN.transcribeSession(id)}
 function viewTranscript(id){window.LBN&&window.LBN.viewTranscript(id)}
@@ -147,5 +177,5 @@ function renderNotes(value){document.getElementById("notesText").textContent=val
 function renderStructure(value){document.getElementById('structureText').textContent=value||'No structure blocks were created.';document.getElementById('structurePanel').hidden=false;document.getElementById('structurePanel').scrollIntoView({behavior:'smooth'})}
 function renderTranscript(value){document.getElementById('transcriptText').textContent=value||'No transcript text has been saved.';document.getElementById('transcriptPanel').hidden=false;document.getElementById('transcriptPanel').scrollIntoView({behavior:'smooth'})}
 function esc(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-window.addEventListener('load',()=>{if(window.LBN){window.LBN.refresh();renderModelStatus(window.LBN.isModelReady());renderNotesModelStatus(window.LBN.isNotesModelReady());renderCouncilModelStatus(window.LBN.getCouncilModelCount());setInterval(()=>window.LBN&&window.LBN.refresh(),5000)}else showNotice('Open inside the LBN Studio Android app to use local storage.')})
+window.addEventListener('load',()=>{if(window.LBN){window.LBN.refresh();renderModelStatus(window.LBN.isModelReady());renderNotesModelStatus(window.LBN.isNotesModelReady());renderCouncilModelStatus(window.LBN.getCouncilModelCount());refreshCouncilModels();setInterval(()=>window.LBN&&window.LBN.refresh(),5000)}else showNotice('Open inside the LBN Studio Android app to use local storage.')})
 </script></body></html>
