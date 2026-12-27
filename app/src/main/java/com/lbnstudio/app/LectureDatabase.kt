@@ -569,9 +569,9 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         return sections.mapNotNull{(section,blockIds)->
             val linked=blockIds.distinct().filter{it in findingByBlock}
             if(linked.isEmpty())null else {
-                val context=linked.mapNotNull{id->
-                    val source=sources[id]?:return@mapNotNull null
-                    val finding=findingByBlock[id]?:return@mapNotNull null
+                val context=linked.mapNotNull sourceLoop@{id->
+                    val source=sources[id]?:return@sourceLoop null
+                    val finding=findingByBlock[id]?:return@sourceLoop null
                     val summary=buildString{
                         append("Status: ").append(finding.getString("status"))
                         val missing=finding.getJSONArray("missing_details");val unsupported=finding.getJSONArray("unsupported_claims")
