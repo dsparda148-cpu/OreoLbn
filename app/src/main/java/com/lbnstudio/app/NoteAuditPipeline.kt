@@ -79,7 +79,7 @@ object NoteAuditPipeline {
         }
     }
 
-    fun parseAndValidate(raw: String, expectedIds: Set<Int>): NoteAuditBatchOutput {
+    fun parseAndValidate(raw: String, expectedIds: Set<Int>, noNoteIds: Set<Int> = emptySet()): NoteAuditBatchOutput {
         val trimmed = raw.trim()
         val start = trimmed.indexOf('{')
         val end = trimmed.lastIndexOf('}')
@@ -95,6 +95,12 @@ object NoteAuditPipeline {
             val unsupported = strings(item.optJSONArray("unsupported_claims"))
             val rationale = item.optString("rationale", "").trim()
             require(rationale.isNotBlank()) { "An audit finding is missing its rationale." }
+            require(status != "PRESERVED" || missing.isEmpty()) {
+                "A block cannot be marked PRESERVED while missing details are listed."
+            }
+            require(id !in noNoteIds || status == "OMITTED") {
+                "A block with no linked note section must be marked OMITTED."
+            }
             NoteAuditFinding(id, status, missing, unsupported, rationale)
         }
         val ids = findings.map { it.blockId }

@@ -73,6 +73,10 @@ class NoteGenerationPipelineTest {
         val raw = """{"results":[{"block_id":1,"status":"PRESERVED","missing_details":[],"unsupported_claims":[],"rationale":"All key details are represented."}]}"""
         assertEquals(1, NoteAuditPipeline.parseAndValidate(raw, setOf(1)).findings.size)
         try {
+            NoteAuditPipeline.parseAndValidate(raw, setOf(1), setOf(1))
+            throw AssertionError("Expected unlinked block to require OMITTED status.")
+        } catch (_: IllegalArgumentException) { }
+        try {
             NoteAuditPipeline.parseAndValidate(raw, setOf(1, 2))
             throw AssertionError("Expected missing audit block to be rejected.")
         } catch (_: IllegalArgumentException) { }

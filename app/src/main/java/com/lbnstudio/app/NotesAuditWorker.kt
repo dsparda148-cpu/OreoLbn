@@ -42,7 +42,7 @@ class NotesAuditWorker(appContext: Context, params: WorkerParameters) :
                     if (isStopped) throw CancellationException("The omission audit was stopped.")
                 },
                 onCompleted = { index, raw ->
-                    NoteAuditPipeline.parseAndValidate(raw, batches[index].sourceBlockIds.toSet())
+                    NoteAuditPipeline.parseAndValidate(raw, batches[index].sourceBlockIds.toSet(), batches[index].blocks.filter { it.mappedNotes.isEmpty() }.map { it.blockId }.toSet())
                     database.completeNoteAuditBatch(sessionId, index, raw)
                     activeBatch = -1
                 }
@@ -51,7 +51,7 @@ class NotesAuditWorker(appContext: Context, params: WorkerParameters) :
             val outputs = batches.map { batch ->
                 val raw = completed[batch.index]?.outputJson
                     ?: throw IllegalStateException("A semantic audit checkpoint is missing.")
-                NoteAuditPipeline.parseAndValidate(raw, batch.sourceBlockIds.toSet())
+                NoteAuditPipeline.parseAndValidate(raw, batch.sourceBlockIds.toSet(), batch.blocks.filter { it.mappedNotes.isEmpty() }.map { it.blockId }.toSet())
             }
             val findings = NoteAuditPipeline.assemble(outputs, blocks.map { it.blockId }.toSet())
             database.saveSemanticAudit(sessionId, findings)
