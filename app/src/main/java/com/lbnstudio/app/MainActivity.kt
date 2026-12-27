@@ -176,6 +176,26 @@ class MainActivity : Activity() {
             }
         }
 
+        @JavascriptInterface fun runModelBenchmark() {
+            val request = OneTimeWorkRequestBuilder<ModelBenchmarkWorker>().build()
+            WorkManager.getInstance(this@MainActivity).enqueueUniqueWork(
+                "lbn-model-benchmark", ExistingWorkPolicy.KEEP, request
+            )
+            runOnUiThread { notice("Synthetic local benchmark queued. It may take time, battery and memory; models run sequentially.") }
+        }
+
+        @JavascriptInterface fun viewModelBenchmarkReport() {
+            io.execute {
+                val file = File(filesDir, "reports/model-benchmark-latest.json")
+                val content = if (file.isFile) file.readText(Charsets.UTF_8)
+                    else "No benchmark report is available. Run the opt-in benchmark first."
+                runOnUiThread {
+                    web.evaluateJavascript("window.renderModelBenchmarkReport && window.renderModelBenchmarkReport(" +
+                        JSONObject.quote(content) + ")", null)
+                }
+            }
+        }
+
         @JavascriptInterface fun installModel() {
             runOnUiThread {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {

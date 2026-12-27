@@ -2,7 +2,19 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 2.1.0
+## Current foundation — 2.2.0
+
+## Open-source integration and model intelligence — 2.2.0
+- Adds an opt-in, fully local benchmark over installed LiteRT-LM models, executed sequentially on CPU.
+- Uses synthetic, transcript-free cases for qualifier preservation, detail retention, source attribution, unsupported-addition restraint and progressively larger context-boundary probes.
+- Reports per-case PASS/FAIL/NOT_RUN, elapsed time, output length, model SHA-256, runtime version, prompt version and suite version. It avoids universal quality scores and unverified context-window claims.
+- Benchmark reports remain in app-private storage; no lecture transcript, audio, user file or telemetry is uploaded.
+- Adds an in-app Model Intelligence Lab. Benchmarking is opt-in because it can consume significant time, battery and memory.
+- Adds docs/OPEN_SOURCE_ECOSYSTEM.md, documenting how DeepEval, Opik, Langfuse, Handy, llama.cpp and RAGFlow inform native design and why server/desktop products are not bundled as Android dependencies.
+- LiteRT-LM and sherpa-onnx remain current execution backends. llama.cpp remains a runtime-portability candidate pending measured Android compatibility.
+- No new external runtime dependency, network permission, cloud fallback or automatic model download is introduced.
+
+## Previous foundation — 2.1.0
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
