@@ -21,21 +21,20 @@ class NotesAuditWorker(appContext: Context, params: WorkerParameters) :
         val database = LectureDatabase(applicationContext)
         var activeBatch = -1
         return try {
-            val modelFiles = NotesModelFiles(applicationContext)
-            check(modelFiles.isReady()) { "Import an offline notes model before auditing." }
             val blocks = database.noteAuditSources(sessionId)
             check(blocks.isNotEmpty()) { "No transcript blocks are available for audit." }
             val batches = NoteAuditPipeline.createBatches(blocks)
             check(batches.isNotEmpty()) { "No semantic audit batches could be created." }
             val previousState = database.jobState(sessionId)
+            val assignment = NotesRuntimeSelection(applicationContext).freezeForStage(sessionId, NotesRuntimeStage.SEMANTIC_AUDIT, freshRun = previousState == "NOTES_READY")
             database.prepareNoteAudit(sessionId, batches, forceFresh = previousState == "NOTES_READY")
             database.updateJobState(sessionId, "NOTES_AUDITING")
             setForeground(foregroundInfo("Preparing independent omission audit"))
             val records = database.noteAuditBatches(sessionId).associateBy { it.index }
             val pending = batches.filter { records[it.index]?.state != "COMPLETE" }
             val prompts = pending.map { it.index to NoteAuditPipeline.prompt(it) }
-            LiteRtNotesRuntime.generateBatches(
-                applicationContext, modelFiles.modelFile, prompts,
+            NotesRuntimeRouter.generateBatches(
+                applicationContext, assignment, prompts,
                 onStarted = { index ->
                     activeBatch = index
                     database.markNoteAuditBatchRunning(sessionId, index)
@@ -46,7 +45,9 @@ class NotesAuditWorker(appContext: Context, params: WorkerParameters) :
                     NoteAuditPipeline.parseAndValidate(raw, batches[index].sourceBlockIds.toSet(), batches[index].blocks.filter { it.mappedNotes.isEmpty() }.map { it.blockId }.toSet())
                     database.completeNoteAuditBatch(sessionId, index, raw)
                     activeBatch = -1
-                }
+                },
+                stage = NotesRuntimeStage.SEMANTIC_AUDIT,
+                sessionId = sessionId
             )
             val completed = database.noteAuditBatches(sessionId).associateBy { it.index }
             val outputs = batches.map { batch ->

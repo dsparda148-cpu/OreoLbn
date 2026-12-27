@@ -47,7 +47,9 @@ class NotesGenerationWorker(appContext: Context, params: WorkerParameters) :
                     NoteGenerationPipeline.parseAndValidate(raw, batches[index].sourceBlockIds.toSet())
                     database.completeNoteBatch(sessionId, index, raw)
                     activeBatch = -1
-                }
+                },
+                stage = NotesRuntimeStage.NOTES_GENERATION,
+                sessionId = sessionId
             )
 
             val completed = database.noteGenerationBatches(sessionId).associateBy { it.index }

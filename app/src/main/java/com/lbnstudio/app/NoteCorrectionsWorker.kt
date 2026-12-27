@@ -18,19 +18,19 @@ class NoteCorrectionsWorker(appContext:Context,params:WorkerParameters):Coroutin
   if(sessionId<=0L)return Result.failure()
   val database=LectureDatabase(applicationContext)
   return try {
-   val model=NotesModelFiles(applicationContext)
-   check(model.isReady()){"Import an offline notes model before requesting correction suggestions."}
+   val assignment=NotesRuntimeSelection(applicationContext).freezeForStage(sessionId,NotesRuntimeStage.CORRECTION,freshRun=false)
    val tasks=database.noteCorrectionTasks(sessionId)
    check(tasks.isNotEmpty()){"Run the semantic omission audit first. No actionable findings were found."}
    database.prepareNoteCorrectionProposals(sessionId)
    setForeground(foregroundInfo("Preparing transcript-grounded correction suggestions"))
    val prompts=tasks.mapIndexed{index,task->index to NoteCorrectionPipeline.prompt(task)}
-   LiteRtNotesRuntime.generateBatches(applicationContext,model.modelFile,prompts,
+   NotesRuntimeRouter.generateBatches(applicationContext,assignment,prompts,
     onStarted={index->
      setForeground(foregroundInfo("Drafting correction " + (index+1) + " of " + tasks.size))
      if(isStopped)throw CancellationException("Correction suggestions stopped.")
     },
-    onCompleted={index,raw->database.saveNoteCorrectionProposal(sessionId,NoteCorrectionPipeline.parse(raw,tasks[index]))}
+    onCompleted={index,raw->database.saveNoteCorrectionProposal(sessionId,NoteCorrectionPipeline.parse(raw,tasks[index]))},
+    stage=NotesRuntimeStage.CORRECTION,sessionId=sessionId
    )
    Result.success()
   } catch(cancelled:CancellationException){Result.retry()}
