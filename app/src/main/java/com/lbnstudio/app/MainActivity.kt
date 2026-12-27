@@ -2,6 +2,7 @@ package com.lbnstudio.app
 
 import android.app.Activity
 import android.content.Intent
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -19,6 +20,7 @@ class MainActivity : Activity() {
     private lateinit var db: LectureDatabase
     private val io = Executors.newSingleThreadExecutor()
     private var targetSession: Long? = null
+    @Volatile private var importingSession: Long? = null
     private val pickerCode = 4102
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,9 +48,14 @@ class MainActivity : Activity() {
                 }
             }
         }
+
         @JavascriptInterface fun chooseAudio(id: Long) {
             runOnUiThread {
                 if (db.status(id) != "OPEN") { notice("This session is closed."); return@runOnUiThread }
+                if (targetSession != null || importingSession != null) {
+                    notice("Finish the current audio selection/import first.")
+                    return@runOnUiThread
+                }
                 targetSession = id
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -58,50 +65,79 @@ class MainActivity : Activity() {
                 startActivityForResult(intent, pickerCode)
             }
         }
+
         @JavascriptInterface fun finishSession(id: Long) {
+            if (targetSession == id || importingSession == id) {
+                runOnUiThread { notice("Wait until audio import has finished.") }
+                return
+            }
             io.execute {
                 val ok = db.finish(id)
                 runOnUiThread {
-                    notice(if (ok) "Lecture intake marked ready." else "Could not finish this session.")
+                    notice(if (ok) "Lecture intake marked ready." else "Add at least one valid audio file before finishing.")
                     refreshSessions()
                 }
             }
         }
+
         @JavascriptInterface fun refresh() = refreshSessions()
     }
 
     @Deprecated("Activity Result API migration is scheduled")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != pickerCode || resultCode != RESULT_OK || data == null) return
-        val sessionId = targetSession ?: return
+        if (requestCode != pickerCode) return
+        val sessionId = targetSession
         targetSession = null
+        if (resultCode != RESULT_OK || data == null || sessionId == null) return
         val uris = mutableListOf<Uri>()
         data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
             ?: data.data?.let { uris.add(it) }
+        importingSession = sessionId
         io.execute {
-            var count = 0
+            var imported = 0
+            val failures = mutableListOf<String>()
             val folder = File(filesDir, "lectures/" + sessionId).apply { mkdirs() }
-            for (uri in uris) {
+            for ((index, uri) in uris.withIndex()) {
+                var destination: File? = null
                 try {
                     val mime = contentResolver.getType(uri)
-                    if (mime != null && !mime.startsWith("audio/")) continue
+                    if (mime != null && !mime.startsWith("audio/")) {
+                        failures.add("File " + (index + 1) + ": not an audio file")
+                        continue
+                    }
                     val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                         if (it.moveToFirst()) it.getString(0) else null
-                    } ?: "audio_part"
-                    val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100)
-                    val destination = File(folder, UUID.randomUUID().toString() + "_" + safe)
+                    } ?: "audio_part_" + (index + 1)
+                    val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100).ifBlank { "audio_part" }
+                    destination = File(folder, UUID.randomUUID().toString() + "_" + safe)
                     val size = contentResolver.openInputStream(uri)?.use { input ->
                         destination.outputStream().use { output -> input.copyTo(output) }
                         destination.length()
                     } ?: 0L
-                    if (size <= 0L) { destination.delete(); continue }
-                    db.addPart(sessionId, name, destination.absolutePath, mime, size)
-                    count++
-                } catch (_: Exception) { }
+                    require(size > 0L) { "Empty or unreadable file" }
+
+                    val retriever = MediaMetadataRetriever()
+                    val durationMs = try {
+                        retriever.setDataSource(destination.absolutePath)
+                        val raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        raw?.toLongOrNull() ?: 0L
+                    } finally {
+                        retriever.release()
+                    }
+                    require(durationMs > 0L) { "Audio duration could not be read; file may be unsupported or damaged" }
+                    db.addPart(sessionId, name, destination.absolutePath, mime, size, durationMs)
+                    imported++
+                    destination = null
+                } catch (e: Exception) {
+                    destination?.delete()
+                    failures.add("File " + (index + 1) + ": " + (e.message ?: "import failed"))
+                }
             }
+            importingSession = null
             runOnUiThread {
-                notice(count.toString() + " of " + uris.size + " audio file(s) imported.")
+                val summary = imported.toString() + " of " + uris.size + " audio file(s) imported."
+                notice(if (failures.isEmpty()) summary else summary + " " + failures.take(3).joinToString("; "))
                 refreshSessions()
             }
         }
@@ -111,16 +147,19 @@ class MainActivity : Activity() {
         io.execute {
             val data = JSONArray()
             db.sessions().forEach { s -> data.put(JSONObject().apply {
-                put("id", s.id); put("title", s.title); put("status", s.status); put("parts", s.parts)
+                put("id", s.id); put("title", s.title); put("status", s.status)
+                put("parts", s.parts); put("durationMs", s.durationMs)
             }) }
             runOnUiThread {
                 web.evaluateJavascript("window.renderSessions && window.renderSessions(" + JSONObject.quote(data.toString()) + ")", null)
             }
         }
     }
+
     private fun notice(message: String) {
         web.evaluateJavascript("window.showNotice && window.showNotice(" + JSONObject.quote(message) + ")", null)
     }
+
     override fun onDestroy() {
         io.shutdown()
         web.removeJavascriptInterface("LBN")
