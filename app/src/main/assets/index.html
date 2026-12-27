@@ -148,10 +148,10 @@ function viewRuntimeExecutionLedger(){
   const data=JSON.parse(window.LBN.getRuntimeExecutionLedgerJson()),entries=data.entries||[];
   panel.hidden=false;
   if(!entries.length){panel.textContent="No local inference batches have been recorded yet.";return}
-  panel.textContent="Showing "+entries.length+" of "+(data.totalAvailable||entries.length)+" events. Content is never stored here.\\n\\n"+
+  panel.textContent="Showing "+entries.length+" of "+(data.totalAvailable||entries.length)+" events. Content is never stored here.\n\n"+
    entries.map(e=>new Date(e.timestamp_utc_ms).toISOString()+" · "+e.stage+" · "+e.runtime+" · batch "+e.batch_index+" · "+e.event+
    " · "+(e.elapsed_ms||0)+" ms · prompt "+(e.prompt_chars||0)+" chars · output "+(e.output_chars||0)+" chars"+
-   (e.error_type?" · "+e.error_type:"")).join("\\n");
+   (e.error_type?" · "+e.error_type:"")).join("\n");
  }catch(error){panel.hidden=false;panel.textContent="Could not read the local execution log."}
 }
 function saveNotesRuntime(){
