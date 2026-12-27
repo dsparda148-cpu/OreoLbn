@@ -11,6 +11,18 @@ std::once_flag backendOnce;
 struct Session { llama_model *model=nullptr; llama_context *ctx=nullptr; const llama_vocab *vocab=nullptr; std::mutex mutex;
  ~Session(){if(ctx)llama_free(ctx);if(model)llama_model_free(model);} };
 void fail(JNIEnv*e,const char*m){jclass c=e->FindClass("java/lang/IllegalStateException");if(c)e->ThrowNew(c,m);}
+jstring javaString(JNIEnv *env, const std::string &value) {
+ std::vector<jchar> chars;
+ for (size_t i=0;i<value.size();) {
+  uint32_t cp=(unsigned char)value[i++];
+  if(cp>=0xF0){cp=((cp&0x07)<<18)|(((unsigned char)value[i++]&0x3F)<<12)|(((unsigned char)value[i++]&0x3F)<<6)|((unsigned char)value[i++]&0x3F);}
+  else if(cp>=0xE0){cp=((cp&0x0F)<<12)|(((unsigned char)value[i++]&0x3F)<<6)|((unsigned char)value[i++]&0x3F);}
+  else if(cp>=0xC0){cp=((cp&0x1F)<<6)|((unsigned char)value[i++]&0x3F);}
+  if(cp<=0xFFFF) chars.push_back((jchar)cp);
+  else {cp-=0x10000;chars.push_back((jchar)(0xD800+(cp>>10)));chars.push_back((jchar)(0xDC00+(cp&0x3FF)));}
+ }
+ return env->NewString(chars.data(),(jsize)chars.size());
+}
 std::string utf8(JNIEnv*e,jstring v){const char*p=e->GetStringUTFChars(v,nullptr);if(!p)return{};std::string s(p);e->ReleaseStringUTFChars(v,p);return s;}
 void put(llama_batch&b,int i,llama_token t,llama_pos p,bool logits){b.token[i]=t;b.pos[i]=p;b.n_seq_id[i]=1;b.seq_id[i][0]=0;b.logits[i]=logits?1:0;}
 std::string promptFor(Session*s,const std::string&sys,const std::string&usr){
@@ -62,7 +74,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_lbnstudio_app_LlamaCppNative_nativ
    if(z<0){piece.resize((size_t)-z+1);z=llama_token_to_piece(s->vocab,tok,piece.data(),(int)piece.size(),0,true);}
    if(z>0)out.append(piece.data(),(size_t)z);b.n_tokens=1;put(b,0,tok,pos++,true);if(llama_decode(s->ctx,b)!=0)break;}
   llama_sampler_free(sam);llama_batch_free(b);if(out.empty())throw std::runtime_error("Model returned an empty response.");
-  return e->NewStringUTF(out.c_str());
+  return javaString(e,out);
  }catch(const std::exception&x){fail(e,x.what());return nullptr;}
 }
 extern "C" JNIEXPORT void JNICALL Java_com_lbnstudio_app_LlamaCppNative_nativeClose(JNIEnv*,jobject,jlong h){delete(Session*)h;}

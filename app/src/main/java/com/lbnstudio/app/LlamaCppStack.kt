@@ -56,7 +56,7 @@ class GgufModelFiles(context:Context){
         const val MODEL_FILE="primary-model.gguf"
         fun readHeader(f:File):Int{val b=ByteArray(8);FileInputStream(f).use{i->var p=0;while(p<8){val n=i.read(b,p,8-p);if(n<0)throw IllegalArgumentException("Truncated GGUF header.");p+=n}}
             require(b[0]==0x47.toByte()&&b[1]==0x47.toByte()&&b[2]==0x55.toByte()&&b[3]==0x46.toByte()){"Invalid GGUF magic."}
-            val v=(b[4].toInt()and 255)or((b[5].toInt()and 255)shl 8)or((b[6].toInt()and 255)shl 16)or((b[7].toInt()and 255)shl 24)
+            val v=(b[4].toInt().and(255)).or((b[5].toInt().and(255)).shl(8)).or((b[6].toInt().and(255)).shl(16)).or((b[7].toInt().and(255)).shl(24))
             require(v in 1..3){"Unsupported GGUF version: "+v};return v}
     }
 }

@@ -14,7 +14,7 @@ android {
         applicationId = "com.lbnstudio.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 20
+        versionCode = 21
         versionName = "2.3.0"
         ndk { abiFilters += "arm64-v8a" }
     }
