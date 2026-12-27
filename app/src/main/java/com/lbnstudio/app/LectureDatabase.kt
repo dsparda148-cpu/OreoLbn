@@ -15,7 +15,7 @@ data class SessionRow(
     val plannedChunks: Int
 )
 
-class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 6) {
+class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.db", null, 7) {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -27,6 +27,16 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         db.execSQL("CREATE INDEX audio_session_order ON audio_parts(session_id,position)")
         createProcessingTables(db)
         createTranscriptTable(db)
+        createNotesFoundationTables(db)
+    }
+
+    private fun createNotesFoundationTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE transcript_structure (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, audio_part_position INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, source_chunk_ids_json TEXT NOT NULL, flags_json TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(session_id,ordinal))")
+        db.execSQL("CREATE INDEX structure_session_order ON transcript_structure(session_id,ordinal)")
+        db.execSQL("CREATE TABLE notes_documents (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE, state TEXT NOT NULL, source_revision INTEGER NOT NULL DEFAULT 0, content_markdown TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE note_sections (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES notes_documents(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL, heading TEXT NOT NULL, content TEXT NOT NULL, source_structure_ids_json TEXT NOT NULL, UNIQUE(document_id,ordinal))")
+        db.execSQL("CREATE TABLE coverage_records (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES notes_documents(id) ON DELETE CASCADE, structure_id INTEGER NOT NULL REFERENCES transcript_structure(id) ON DELETE CASCADE, status TEXT NOT NULL, note_section_id INTEGER REFERENCES note_sections(id) ON DELETE SET NULL, rationale TEXT, checked_at INTEGER NOT NULL, UNIQUE(document_id,structure_id))")
+        db.execSQL("CREATE TABLE verification_records (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES notes_documents(id) ON DELETE CASCADE, scope TEXT NOT NULL, status TEXT NOT NULL, findings_json TEXT NOT NULL, verifier TEXT NOT NULL, created_at INTEGER NOT NULL)")
     }
 
     private fun createProcessingTables(db: SQLiteDatabase) {
@@ -46,6 +56,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         else if (oldVersion < 4) db.execSQL("ALTER TABLE audio_chunks ADD COLUMN output_path TEXT")
         if (oldVersion < 5) createTranscriptTable(db)
         else if (oldVersion < 6) db.execSQL("ALTER TABLE transcript_segments ADD COLUMN timing_json TEXT")
+        if (oldVersion < 7) createNotesFoundationTables(db)
     }
 
     fun createSession(title: String): Long {
@@ -238,6 +249,75 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
         }.trim()
     }
 
+
+    /** Rebuilds derived transcript blocks without modifying the immutable chunk transcript. */
+    fun rebuildTranscriptStructure(sessionId: Long): Int {
+        val source = readableDatabase.rawQuery(
+            "SELECT t.chunk_id,a.position,t.sequence,t.start_ms,t.end_ms,t.text " +
+                "FROM transcript_segments t JOIN audio_parts a ON a.id=t.audio_part_id " +
+                "WHERE a.session_id=? ORDER BY a.position,t.sequence",
+            arrayOf(sessionId.toString())
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) add(TranscriptSourceChunk(
+                    c.getLong(0), c.getInt(1), c.getInt(2), c.getLong(3), c.getLong(4), c.getString(5)
+                ))
+            }
+        }
+        val derived = source.mapIndexed { index, chunk ->
+            val previous = source.getOrNull(index - 1)
+            val samePart = previous != null && previous.audioPartPosition == chunk.audioPartPosition
+            val overlaps = samePart && previous!!.endMs > chunk.startMs
+            val cleanText = if (previous != null && samePart)
+                TranscriptOverlapDeduplicator.removeRepeatedPrefix(previous.text, chunk.text, overlaps).text
+            else chunk.text
+            chunk.copy(text = cleanText)
+        }
+        val units = TranscriptStructurer.structure(derived)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("transcript_structure", "session_id=?", arrayOf(sessionId.toString()))
+            val now = System.currentTimeMillis()
+            units.forEach { unit ->
+                val values = ContentValues().apply {
+                    put("session_id", sessionId); put("ordinal", unit.ordinal); put("kind", unit.kind)
+                    put("text", unit.text); put("audio_part_position", unit.audioPartPosition)
+                    put("start_ms", unit.startMs); put("end_ms", unit.endMs)
+                    put("source_chunk_ids_json", org.json.JSONArray(unit.sourceChunkIds).toString())
+                    put("flags_json", org.json.JSONArray(unit.flags).toString()); put("created_at", now)
+                }
+                db.insertOrThrow("transcript_structure", null, values)
+            }
+            val document = ContentValues().apply {
+                put("session_id", sessionId); put("state", "STRUCTURED")
+                put("source_revision", units.size); put("updated_at", now); put("created_at", now)
+            }
+            db.insertWithOnConflict("notes_documents", null, document, SQLiteDatabase.CONFLICT_IGNORE)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        return units.size
+    }
+
+    fun transcriptStructure(sessionId: Long): List<TranscriptStructuralUnit> =
+        readableDatabase.rawQuery(
+            "SELECT ordinal,kind,text,audio_part_position,start_ms,end_ms,source_chunk_ids_json,flags_json " +
+                "FROM transcript_structure WHERE session_id=? ORDER BY ordinal",
+            arrayOf(sessionId.toString())
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val sourceIds = org.json.JSONArray(c.getString(6))
+                    val flags = org.json.JSONArray(c.getString(7))
+                    add(TranscriptStructuralUnit(
+                        c.getInt(0), c.getString(1), c.getString(2), c.getInt(3),
+                        c.getLong(4), c.getLong(5),
+                        (0 until sourceIds.length()).map { sourceIds.getLong(it) },
+                        (0 until flags.length()).map { flags.getString(it) }
+                    ))
+                }
+            }
+        }
 
     fun transcribedChunkCount(sessionId: Long): Int =
         readableDatabase.rawQuery(
