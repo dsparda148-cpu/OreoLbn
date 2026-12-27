@@ -2,7 +2,7 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 1.6.0
+## Current foundation — 1.7.0
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
@@ -30,6 +30,15 @@ Private, local-first Android application for comprehensive Lecture-Based Notes (
 - Strict JSON response validation rejects missing/unknown source IDs and sections that fail to map every source block.
 - Generated notes include detailed sections, Key Points, Active Recall Q&A, and flagged uncertainties; SQLite coverage records map every source block to a note section.
 - Unit tests cover overlap de-duplication, source mapping, block ordering/splitting, invalid timing, notes batch preservation, required output sections and incomplete-coverage rejection.
+
+## AI-assisted correction review — 1.7.0
+- Adds local LiteRT-LM correction proposals driven by the latest semantic omission audit.
+- Each proposal is scoped to a note section and includes linked transcript blocks and audit findings.
+- The model must return a complete replacement section, preserve supported details, avoid outside facts and disclose ambiguity.
+- Suggestions are stored locally and shown as original-versus-proposed text with source identifiers and rationale.
+- No change is applied automatically. Explicit per-proposal approval is required.
+- Acceptance checks that the original section has not changed, records revision history, updates Markdown and invalidates the old semantic audit. Rejected suggestions leave notes unchanged.
+- Manual edits also enter local revision history. Suggestions are aids, not proof of factual accuracy.
 
 ## Editable notes and DOCX export — 1.6.0
 - Adds a local section-by-section review editor for generated notes; headings and Markdown content can be corrected without rebuilding the transcript.
@@ -91,4 +100,4 @@ Whisper tiny is an initial engine baseline, not a quality guarantee for every la
 - Hosted CI workflows must not be triggered without explicit approval.
 
 ## Build and validation
-Open in Android Studio and allow Gradle sync. sherpa-onnx resolves from JitPack. Android Gradle Plugin 8.10.0 and Kotlin 2.2.10 are configured; Gradle 8.11.1 or newer is required. The 1.6.0 source milestone has not yet been compiled or device-tested. Unit tests are included but have not yet been run. Validate dependency resolution, LiteRT-LM model loading and generation, JSON response compatibility, Whisper translation quality, token timestamp availability, codec coverage, foreground execution, memory use, interruption recovery and model replacement on-device before relying on it.
+Open in Android Studio and allow Gradle sync. sherpa-onnx resolves from JitPack. Android Gradle Plugin 8.10.0 and Kotlin 2.2.10 are configured; Gradle 8.11.1 or newer is required. The 1.7.0 source milestone has not yet been compiled or device-tested. Unit tests are included but have not yet been run. Validate dependency resolution, LiteRT-LM model loading and generation, JSON response compatibility, Whisper translation quality, token timestamp availability, codec coverage, foreground execution, memory use, interruption recovery and model replacement on-device before relying on it.
