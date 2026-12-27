@@ -640,7 +640,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
                 database.delete("verification_records","document_id=? AND scope IN ('SEMANTIC_OMISSION','FINAL_REVIEW','MODEL_COUNCIL')",arrayOf(doc))
             }
             val reviewedAt=System.currentTimeMillis()
-            database.update("note_correction_proposals",ContentValues().apply{put("status",if(accept)"ACCEPTED" else "REJECTED");put("reviewed_at",reviewedAt)},"id=?",arrayOf(proposalId))
+            database.update("note_correction_proposals",ContentValues().apply{put("status",if(accept)"ACCEPTED" else "REJECTED");put("reviewed_at",reviewedAt)},"id=?",arrayOf(proposalId.toString()))
             if(accept)database.update("note_correction_proposals",ContentValues().apply{put("status","STALE");put("reviewed_at",reviewedAt)},"document_id=? AND section_ordinal=? AND status='PENDING' AND id!=?",arrayOf(doc.toString(),ordinal.toString(),proposalId.toString()))
             database.setTransactionSuccessful();return true
         }finally{database.endTransaction()}
