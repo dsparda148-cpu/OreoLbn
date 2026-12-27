@@ -43,6 +43,7 @@ function transcribe(id){window.LBN&&window.LBN.transcribeSession(id)}
 function viewTranscript(id){window.LBN&&window.LBN.viewTranscript(id)}
 function structure(id){window.LBN&&window.LBN.structureTranscript(id)}
 function viewStructure(id){window.LBN&&window.LBN.viewStructure(id)}
+function renderStructure(value){document.getElementById('structureText').textContent=value||'No structure blocks were created.';document.getElementById('structurePanel').hidden=false;document.getElementById('structurePanel').scrollIntoView({behavior:'smooth'})}
 function renderTranscript(value){document.getElementById('transcriptText').textContent=value||'No transcript text has been saved.';document.getElementById('transcriptPanel').hidden=false;document.getElementById('transcriptPanel').scrollIntoView({behavior:'smooth'})}
 function esc(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 window.addEventListener('load',()=>{if(window.LBN){window.LBN.refresh();renderModelStatus(window.LBN.isModelReady());setInterval(()=>window.LBN&&window.LBN.refresh(),5000)}else showNotice('Open inside the LBN Studio Android app to use local storage.')})
