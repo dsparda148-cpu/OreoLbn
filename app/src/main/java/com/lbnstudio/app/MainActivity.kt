@@ -15,6 +15,7 @@ import androidx.work.WorkManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -26,6 +27,7 @@ class MainActivity : Activity() {
     @Volatile private var importingSession: Long? = null
     private val pickerCode = 4102
     private val modelPickerCode = 4103
+    private val notesModelPickerCode = 4104
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -110,6 +112,19 @@ class MainActivity : Activity() {
             }
         }
 
+        @JavascriptInterface fun installNotesModel() {
+            runOnUiThread {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                startActivityForResult(intent, notesModelPickerCode)
+            }
+        }
+
+        @JavascriptInterface fun isNotesModelReady(): Boolean =
+            NotesModelFiles(this@MainActivity).isReady()
+
         @JavascriptInterface fun installModel() {
             runOnUiThread {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -191,6 +206,26 @@ class MainActivity : Activity() {
     @Deprecated("Activity Result API migration is scheduled")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == notesModelPickerCode) {
+            if (resultCode != RESULT_OK || data?.data == null) return
+            val uri = data.data!!
+            io.execute {
+                val staging = File(cacheDir, "lbn-notes-model-import.tmp")
+                try {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(staging).use { output -> input.copyTo(output); output.fd.sync() }
+                    } ?: throw IllegalStateException("Could not read the selected model file.")
+                    NotesModelFiles(this).install(staging)
+                    runOnUiThread {
+                        notice("Offline notes model installed and inference-tested.")
+                        web.evaluateJavascript("window.renderNotesModelStatus && window.renderNotesModelStatus(true)", null)
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread { notice(error.message ?: "Notes model installation failed.") }
+                } finally { staging.delete() }
+            }
+            return
+        }
         if (requestCode == modelPickerCode) {
             if (resultCode != RESULT_OK || data == null) return
             val uris = mutableListOf<Uri>()
@@ -290,6 +325,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 web.evaluateJavascript("window.renderSessions && window.renderSessions(" + JSONObject.quote(data.toString()) + ")", null)
                 web.evaluateJavascript("window.renderModelStatus && window.renderModelStatus(" + WhisperModelFiles(this@MainActivity).isReady() + ")", null)
+                web.evaluateJavascript("window.renderNotesModelStatus && window.renderNotesModelStatus(" + NotesModelFiles(this@MainActivity).isReady() + ")", null)
             }
         }
     }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.lbnstudio.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.1.0"
+        versionCode = 10
+        versionName = "1.2.0"
     }
 }
 
@@ -21,5 +21,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.4")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     testImplementation("junit:junit:4.13.2")
 }

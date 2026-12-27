@@ -2,7 +2,7 @@
 
 Private, local-first Android application for comprehensive Lecture-Based Notes (LBN 2).
 
-## Current foundation — 1.1.0
+## Current foundation — 1.2.0
 - Ordered lecture sessions and private audio intake.
 - Durable audio chunk preparation with per-chunk checkpoints.
 - sherpa-onnx v2.0.4 Android runtime integration.
@@ -20,12 +20,19 @@ Private, local-first Android application for comprehensive Lecture-Based Notes (
 - SQLite foundation for note documents, ordered note sections, per-source coverage records and verification findings.
 - User-triggered, recoverable WorkManager transcript-structure pass with visible session states.
 - Rebuilds invalidate previous note sections and verification records so stale notes cannot silently survive a changed source structure.
+- LiteRT-LM 0.16.1 Android runtime integrated for private on-device text inference.
+- User-imported `.litertlm` notes model is staged, inference-tested on CPU, then activated atomically; previous model is preserved if validation or activation fails.
 - Unit tests cover overlap de-duplication and structure ordering, source mapping, block splitting and invalid timing.
 
 ## Transcript structure and notes foundation
 The structure pass is deterministic and conservative. It groups existing transcript sentences into bounded blocks (up to four sentences or approximately 1,200 characters), retains each block's originating audio-part/chunk reference and source time window, and records invalid timing as a flag rather than correcting it. It does not invent topic headings, paraphrase the lecturer, or generate notes. Original chunk transcripts remain unchanged.
 
 SQLite now includes persistence foundations for structured transcript blocks, note documents, ordered note sections, source-to-note coverage records and verification findings. These are schema foundations only: no local LLM, note synthesis, coverage audit or verifier is claimed as integrated in this release.
+
+## Offline notes model setup
+Import a compatible `.litertlm` model from the Offline notes model panel. The file is copied into app-private storage, initialized with LiteRT-LM on CPU, and sent a short local smoke-test prompt before it becomes active. Failed imports do not replace a previously working model. Model weights are not bundled or downloaded by the app. The current runtime uses CPU as the conservative baseline; GPU/NPU backends require separate compatibility and thermal benchmarks before being enabled.
+
+The project toolchain was advanced to Android Gradle Plugin 8.10.0 and Kotlin 2.2.10 for LiteRT-LM 0.16.1 compatibility. Use Gradle 8.11.1 or newer within the AGP 8.10 line. The latest LiteRT-LM release line requires a newer Kotlin metadata level, so the dependency is deliberately pinned rather than using `latest.release`.
 
 ## Running transcript structure
 After a session reaches `TRANSCRIPTION_READY`, choose **Build structure**. LBN creates deterministic transcript blocks locally and exposes their source audio-part, time-window and chunk references. The pass is idempotent and can be retried; rebuilding clears stale note sections and verification records and advances the source revision. It does not generate topic labels, summaries or AI notes yet.
