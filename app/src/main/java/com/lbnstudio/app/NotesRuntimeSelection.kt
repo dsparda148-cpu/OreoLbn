@@ -183,6 +183,7 @@ object LocalInferenceLedger {
             }
         }
     }
+}
 
 /** Unified local router. Ledger metadata excludes all transcript, prompt and output content. */
 object NotesRuntimeRouter {

@@ -75,7 +75,7 @@ object LiteRtNotesRuntime {
                 engine.createConversation(
                     ConversationConfig(systemInstruction = Contents.of(SYSTEM_INSTRUCTION))
                 ).use { conversation ->
-                    val response = conversation.sendMessage(prompt).text
+                    val response = conversation.sendMessage(prompt).toString()
                     check(response.isNotBlank()) { "The notes model returned an empty batch." }
                     onCompleted(index, response)
                 }
@@ -96,7 +96,7 @@ object LiteRtNotesRuntime {
                 ConversationConfig(systemInstruction = Contents.of(SYSTEM_INSTRUCTION))
             ).use { conversation ->
                 val response = conversation.sendMessage("Reply with a short model readiness confirmation.")
-                return response.text.trim().ifBlank {
+                return response.toString().trim().ifBlank {
                     throw IllegalStateException("The model loaded but returned an empty response.")
                 }
             }

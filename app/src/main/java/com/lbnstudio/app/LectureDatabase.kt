@@ -641,7 +641,7 @@ class LectureDatabase(context: Context) : SQLiteOpenHelper(context, "lbn_studio.
             }
             val reviewedAt=System.currentTimeMillis()
             database.update("note_correction_proposals",ContentValues().apply{put("status",if(accept)"ACCEPTED" else "REJECTED");put("reviewed_at",reviewedAt)},"id=?",arrayOf(proposalId))
-            if(accept)database.update("note_correction_proposals",ContentValues().apply{put("status","STALE");put("reviewed_at",reviewedAt)},"document_id=? AND section_ordinal=? AND status='PENDING' AND id!=?",arrayOf(doc,ordinal,proposalId.toString()))
+            if(accept)database.update("note_correction_proposals",ContentValues().apply{put("status","STALE");put("reviewed_at",reviewedAt)},"document_id=? AND section_ordinal=? AND status='PENDING' AND id!=?",arrayOf(doc.toString(),ordinal.toString(),proposalId.toString()))
             database.setTransactionSuccessful();return true
         }finally{database.endTransaction()}
     }
